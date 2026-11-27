@@ -81,20 +81,51 @@ main :: proc() {
     render_targets: RenderTargets
     defer destroy_render_targets(render_ctx.device, render_targets)
 
+    last_ticks := sdl.GetTicksNS()
+
+    fov : f32 = 60 * math.RAD_PER_DEG
+    sensitivity : f32 = 0.003
+    camera := create_camera({0, 0, 3}, fov, sensitivity)
+    mouse_captured := true
+    if !sdl.SetWindowRelativeMouseMode(render_ctx.window, mouse_captured) {
+        log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
+    }
+
     // Main loop
     wireframe := false
     main_loop: for {
+        // Update delta time
+        now := sdl.GetTicksNS()
+        delta_time := f32(now - last_ticks) / 1e9
+        last_ticks = now
+        delta_time = min(delta_time, 0.1) // a long stall (debugger, window drag) shouldn't teleport the camera
+
         // Get user input
         event: sdl.Event
+        mouse_dx, mouse_dy: f32
         for sdl.PollEvent(&event) {
             #partial switch event.type {
             case .QUIT: 
                 break main_loop
             case .KEY_DOWN:
                 if event.key.scancode == .ESCAPE do break main_loop
-                if event.key.scancode == .F1 && !event.key.repeat do wireframe = !wireframe
+                if event.key.repeat do break
+                if event.key.scancode == .F1 do wireframe = !wireframe
+                if event.key.scancode == .TAB {
+                    mouse_captured = !mouse_captured
+                    if !sdl.SetWindowRelativeMouseMode(render_ctx.window, mouse_captured) {
+                        log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
+                    }
+                }
+            case .MOUSE_MOTION:
+                if mouse_captured {
+                    mouse_dx += event.motion.xrel
+                    mouse_dy += event.motion.yrel
+                }
             }
         }
+
+        update_camera(&camera, delta_time, mouse_dx, mouse_dy, sdl.GetKeyboardState(nil))
 
         // Render stuff
         command_buffer := sdl.AcquireGPUCommandBuffer(render_ctx.device)
@@ -136,12 +167,11 @@ main :: proc() {
             time   := f32(sdl.GetTicks()) / 1000.0
             aspect := f32(swapchain_w) / f32(swapchain_h)
 
-            model      := linalg.matrix4_rotate_f32(time, {1, 1, 0})
-            view       := linalg.matrix4_look_at_f32({0, 0, 3}, {0, 0, 0}, {0, 1, 0})
-            projection := perspective(60 * math.RAD_PER_DEG, aspect, 0.1, 100)
+            view_projection := camera_view_projection(camera, aspect)
+            model           := linalg.matrix4_rotate_f32(time, {1, 1, 0})
 
             // Push uniform data
-            uniforms := Uniforms{mvp = projection * view * model}
+            uniforms := Uniforms{mvp = view_projection * model}
             sdl.PushGPUVertexUniformData(command_buffer, 0, &uniforms, size_of(uniforms))
 
             // Draw!!!
