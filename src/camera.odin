@@ -64,3 +64,4 @@ update_camera :: proc(cam: ^Camera, dt: f32, mouse_dx, mouse_dy: f32, keys: [^]b
         cam.position += linalg.normalize(move) * CAMERA_MOVE_SPEED * dt
     }
 }
+

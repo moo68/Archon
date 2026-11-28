@@ -5,10 +5,12 @@ import "core:mem"
 import "core:math"
 import "core:math/linalg"
 import sdl "vendor:sdl3"
+import stbi "vendor:stb/image"
 
 Vertex :: struct {
     position: [3]f32,
     color:    [3]f32,
+    uv:       [2]f32,
 }
 
 Uniforms :: struct {
@@ -52,7 +54,8 @@ main :: proc() {
     // Load shaders
     vert_shader := load_shader(render_ctx.device, "shaders/triangle.vert.spv", .VERTEX, "vertex_main", 
         num_uniform_buffers = 1)
-    frag_shader := load_shader(render_ctx.device, "shaders/triangle.frag.spv", .FRAGMENT, "fragment_main")
+    frag_shader := load_shader(render_ctx.device, "shaders/triangle.frag.spv", .FRAGMENT, "fragment_main", 
+        num_samplers = 1)
 
     // Create pipelines
     fill_pipeline := create_pipeline(render_ctx, {
@@ -76,6 +79,34 @@ main :: proc() {
     cube_vertices, cube_indices := make_cube()
     cube_mesh := upload_mesh(render_ctx.device, cube_vertices[:], cube_indices[:])
     defer release_mesh(render_ctx.device, cube_mesh)
+
+    // Load texture
+    tex_w, tex_h, tex_channels: i32
+    tex_pixels := stbi.load("../assets/textures/awesomeface.png", &tex_w, &tex_h, &tex_channels, 4)
+    defer stbi.image_free(tex_pixels)
+
+    texture := sdl.CreateGPUTexture(render_ctx.device, {
+        type                 = .D2,
+        format               = .R8G8B8A8_UNORM_SRGB,
+        usage                = {.SAMPLER},
+        width                = u32(tex_w),
+        height               = u32(tex_h),
+        layer_count_or_depth = 1,
+        num_levels           = 1,
+    })
+    if texture == nil do log.panicf("Failed to create texture! %s", sdl.GetError())
+
+    upload_texture(render_ctx.device, texture, tex_pixels, tex_w, tex_h)
+
+    sampler := sdl.CreateGPUSampler(render_ctx.device, {
+        min_filter     = .LINEAR,     // .NEAREST for pixel art
+        mag_filter     = .LINEAR,
+        mipmap_mode    = .LINEAR,
+        address_mode_u = .REPEAT,     // or .CLAMP_TO_EDGE, .MIRRORED_REPEAT
+        address_mode_v = .REPEAT,
+        address_mode_w = .REPEAT,
+    })
+    defer sdl.ReleaseGPUSampler(render_ctx.device, sampler)
 
     // Render targets get created lazily inside the main loop
     render_targets: RenderTargets
@@ -163,6 +194,9 @@ main :: proc() {
             // Bind stuff
             sdl.BindGPUGraphicsPipeline(render_pass, wireframe_pipeline if wireframe else fill_pipeline)
 
+            texture_binding := sdl.GPUTextureSamplerBinding{texture = texture, sampler = sampler}
+            sdl.BindGPUFragmentSamplers(render_pass, 0, &texture_binding, 1)
+
             // Compute uniform data
             time   := f32(sdl.GetTicks()) / 1000.0
             aspect := f32(swapchain_w) / f32(swapchain_h)
@@ -184,9 +218,10 @@ main :: proc() {
     }
 }
 
-load_shader :: proc(device: ^sdl.GPUDevice, path: cstring, 
-                    stage: sdl.GPUShaderStage, entrypoint: cstring, 
-                    num_uniform_buffers: u32 = 0) -> ^sdl.GPUShader {
+load_shader :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage, 
+    entrypoint: cstring, num_uniform_buffers: u32 = 0, 
+    num_samplers: u32 = 0) -> ^sdl.GPUShader {
+
     code_size: uint
     code := sdl.LoadFile(path, &code_size)
     if code == nil do log.panicf("Failed to load shader %s! %s", path, sdl.GetError())
@@ -199,6 +234,7 @@ load_shader :: proc(device: ^sdl.GPUDevice, path: cstring,
         format              = {.SPIRV},
         stage               = stage,
         num_uniform_buffers = num_uniform_buffers,
+        num_samplers        = num_samplers,
     })
     if shader == nil do log.panicf("Failed to create shader %s! %s", path, sdl.GetError())
 
@@ -216,6 +252,13 @@ init_renderer_context :: proc(window_name: cstring, debug_mode: bool) -> (ctx: R
 
     if !sdl.ClaimWindowForGPUDevice(ctx.device, ctx.window) {
         log.panicf("Failed to claim a window for GPU device! %s", sdl.GetError())
+    }
+
+    if !sdl.WindowSupportsGPUSwapchainComposition(ctx.device, ctx.window, .SDR_LINEAR) {
+        log.panicf("GPU does not support an sRGB (SDR_LINEAR) swapchain!")
+    }
+    if !sdl.SetGPUSwapchainParameters(ctx.device, ctx.window, .SDR_LINEAR, .VSYNC) {
+        log.panicf("Failed to set swapchain parameters! %s", sdl.GetError())
     }
 
     ctx.color_format = sdl.GetGPUSwapchainTextureFormat(ctx.device, ctx.window)
@@ -272,9 +315,10 @@ create_pipeline :: proc(ctx: RenderContext, desc: PipelineDesc) -> (^sdl.GPUGrap
         pitch      = size_of(Vertex),
         input_rate = .VERTEX,
     }
-    vertex_attributes := [2]sdl.GPUVertexAttribute{
+    vertex_attributes := [3]sdl.GPUVertexAttribute{
         {location = 0, buffer_slot = 0, format = .FLOAT3, offset = u32(offset_of(Vertex, position))},
         {location = 1, buffer_slot = 0, format = .FLOAT3, offset = u32(offset_of(Vertex, color))},
+        {location = 2, buffer_slot = 0, format = .FLOAT2, offset = u32(offset_of(Vertex, uv))},
     }
 
     pipeline := sdl.CreateGPUGraphicsPipeline(ctx.device, {
@@ -342,6 +386,13 @@ make_cube :: proc() -> (vertices: [24]Vertex, indices: [36]u16) {
         {position = { 0.5, -0.5, -0.5}, color = {0, 1, 1}},
         {position = { 0.5, -0.5,  0.5}, color = {0, 1, 1}},
         {position = {-0.5, -0.5,  0.5}, color = {0, 1, 1}},
+    }
+
+    // Each face's 4 vertices go bottom-left, bottom-right, top-right, top-left (seen from outside).
+    // UV (0,0) is the TOP-left of the image, so the bottom of the face gets v = 1.
+    face_uvs := [4][2]f32{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
+    for i in 0..<len(vertices) {
+        vertices[i].uv = face_uvs[i % 4]
     }
 
     // Every face uses the same pattern as the quad: (0,1,2), (2,3,0), shifted by 4 per face
@@ -446,5 +497,39 @@ ensure_render_targets :: proc(targets: ^RenderTargets, ctx: RenderContext, width
 
 destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: RenderTargets) {
     if targets.depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.depth_texture)
+}
+
+upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels: [^]u8, tex_w, tex_h: i32) {
+    tex_size : u32 = u32(tex_w * tex_h * 4)
+
+    // Create a transfer buffer
+    transfer_buffer := sdl.CreateGPUTransferBuffer(device, {
+        usage = .UPLOAD,
+        size  = tex_size,
+    })
+    if transfer_buffer == nil do log.panicf("Failed to create transfer buffer! %s", sdl.GetError())
+    defer sdl.ReleaseGPUTransferBuffer(device, transfer_buffer)
+
+    // Upload texture data from CPU to transfer buffer
+    mapped := sdl.MapGPUTransferBuffer(device, transfer_buffer, false)
+    if mapped == nil do log.panicf("Failed to map transfer buffer! %s", sdl.GetError())
+    transfer_data := cast([^]byte)mapped
+
+    mem.copy(&transfer_data[0], pixels, int(tex_size))
+
+    sdl.UnmapGPUTransferBuffer(device, transfer_buffer)
+
+    // Upload mesh data from transfer buffer to GPU
+    upload_command := sdl.AcquireGPUCommandBuffer(device)
+    if upload_command == nil do log.panicf("Failed to acquire upload command buffer! %s", sdl.GetError())
+
+    copy_pass := sdl.BeginGPUCopyPass(upload_command)
+    sdl.UploadToGPUTexture(copy_pass,
+        {transfer_buffer = transfer_buffer, offset = 0},
+        {texture = texture, w = u32(tex_w), h = u32(tex_h), d = 1},
+        false,
+    )
+    sdl.EndGPUCopyPass(copy_pass)
+    if !sdl.SubmitGPUCommandBuffer(upload_command) do log.panicf("Failed to submit upload! %s", sdl.GetError())
 }
 
