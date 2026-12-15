@@ -81,22 +81,8 @@ main :: proc() {
     defer release_mesh(render_ctx.device, cube_mesh)
 
     // Load texture
-    tex_w, tex_h, tex_channels: i32
-    tex_pixels := stbi.load("../assets/textures/awesomeface.png", &tex_w, &tex_h, &tex_channels, 4)
-    defer stbi.image_free(tex_pixels)
-
-    texture := sdl.CreateGPUTexture(render_ctx.device, {
-        type                 = .D2,
-        format               = .R8G8B8A8_UNORM_SRGB,
-        usage                = {.SAMPLER},
-        width                = u32(tex_w),
-        height               = u32(tex_h),
-        layer_count_or_depth = 1,
-        num_levels           = 1,
-    })
-    if texture == nil do log.panicf("Failed to create texture! %s", sdl.GetError())
-
-    upload_texture(render_ctx.device, texture, tex_pixels, tex_w, tex_h)
+	texture := load_texture(render_ctx.device, "../assets/textures/awesomeface.png")
+	defer sdl.ReleaseGPUTexture(render_ctx.device, texture)
 
     sampler := sdl.CreateGPUSampler(render_ctx.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
@@ -531,5 +517,25 @@ upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels:
     )
     sdl.EndGPUCopyPass(copy_pass)
     if !sdl.SubmitGPUCommandBuffer(upload_command) do log.panicf("Failed to submit upload! %s", sdl.GetError())
+}
+
+load_texture :: proc(device: ^sdl.GPUDevice, file_path: cstring, srgb := true) -> (^sdl.GPUTexture) {
+    width, height, channels: i32
+    pixels := stbi.load(file_path, &width, &height, &channels, 4)
+    defer stbi.image_free(pixels)
+
+    texture := sdl.CreateGPUTexture(device, {
+        type                 = .D2,
+        format               = .R8G8B8A8_UNORM_SRGB if srgb else .R8G8B8A8_UNORM,
+        usage                = {.SAMPLER},
+        width                = u32(width),
+        height               = u32(height),
+        layer_count_or_depth = 1,
+        num_levels           = 1,
+    })
+    if texture == nil do log.panicf("Failed to create texture! %s", sdl.GetError())
+
+    upload_texture(device, texture, pixels, width, height)
+	return texture
 }
 
