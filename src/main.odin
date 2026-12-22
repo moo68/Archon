@@ -22,9 +22,15 @@ PipelineDesc :: struct {
     wireframe, double_sided: bool,
 }
 
+MeshHandle :: distinct u32
+MaterialHandle :: distinct u32
+
 Mesh :: struct {
     vertex_buffer, index_buffer: ^sdl.GPUBuffer,
     index_count: u32,
+}
+
+Material :: struct {
 }
 
 RenderContext :: struct {
@@ -42,6 +48,12 @@ RenderContext :: struct {
 RenderTargets :: struct {
     depth_texture: ^sdl.GPUTexture,
     width, height: u32,
+}
+
+Transform :: struct {
+    position: [3]f32,
+    rotation: quaternion128,
+    scale:    [3]f32,
 }
 
 main :: proc() {
@@ -522,6 +534,8 @@ upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels:
 load_texture :: proc(device: ^sdl.GPUDevice, file_path: cstring, srgb := true) -> (^sdl.GPUTexture) {
     width, height, channels: i32
     pixels := stbi.load(file_path, &width, &height, &channels, 4)
+    if pixels == nil do log.panicf("Failed to load texture! %s", stbi.failure_reason())
+
     defer stbi.image_free(pixels)
 
     texture := sdl.CreateGPUTexture(device, {
