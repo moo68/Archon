@@ -36,10 +36,9 @@ update_camera_forward :: proc(cam: ^Camera) {
 }
 
 // Computed on demand from the current camera state, so it can never be stale.
-camera_view_projection :: proc(cam: Camera, aspect: f32) -> matrix[4, 4]f32 {
-    view       := linalg.matrix4_look_at_f32(cam.position, cam.position + cam.forward, WORLD_UP)
-    projection := perspective(cam.fov, aspect, 0.1, 100)
-    return projection * view
+// The projection is built by the renderer, which knows the aspect ratio.
+camera_view :: proc(cam: Camera) -> matrix[4, 4]f32 {
+    return linalg.matrix4_look_at_f32(cam.position, cam.position + cam.forward, WORLD_UP)
 }
 
 update_camera :: proc(cam: ^Camera, dt: f32, mouse_dx, mouse_dy: f32, keys: [^]bool) {

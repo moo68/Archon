@@ -22,8 +22,13 @@ PipelineDesc :: struct {
     wireframe, double_sided: bool,
 }
 
-MeshHandle :: distinct u32
+// Handles are indices into the matching asset array in Renderer.
+MeshHandle     :: distinct u32
+TextureHandle  :: distinct u32
 MaterialHandle :: distinct u32
+
+NEAR_PLANE :: 0.1
+FAR_PLANE  :: 100.0
 
 Mesh :: struct {
     vertex_buffer, index_buffer: ^sdl.GPUBuffer,
@@ -65,6 +70,10 @@ Renderer :: struct {
 
     // TEMPORARY: these move into a Shader entry in build step 3
     fill_pipeline, wireframe_pipeline: ^sdl.GPUGraphicsPipeline,
+
+    // Asset storage, indexed by handle. Nothing is ever removed.
+    meshes:   [dynamic]Mesh,
+    textures: [dynamic]^sdl.GPUTexture,
 }
 
 main :: proc() {
@@ -74,14 +83,14 @@ main :: proc() {
     renderer := init_renderer("Archon", debug_mode = true)
     defer shutdown_renderer(&renderer)
 
-    // Make and upload cube mesh
+    // Load assets (released by shutdown_renderer)
     cube_vertices, cube_indices := make_cube()
-    cube_mesh := upload_mesh(renderer.ctx.device, cube_vertices[:], cube_indices[:])
-    defer release_mesh(renderer.ctx.device, cube_mesh)
+    cube_mesh := add_mesh(&renderer, cube_vertices[:], cube_indices[:])
+    face_texture := add_texture(&renderer, "../assets/textures/awesomeface.png")
 
-    // Load texture
-    texture := load_texture(renderer.ctx.device, "../assets/textures/awesomeface.png")
-    defer sdl.ReleaseGPUTexture(renderer.ctx.device, texture)
+    transforms: [dynamic]Transform
+    defer delete(transforms)
+    append(&transforms, make_transform())
 
     last_ticks := sdl.GetTicksNS()
 
@@ -128,64 +137,11 @@ main :: proc() {
 
         update_camera(&camera, delta_time, mouse_dx, mouse_dy, sdl.GetKeyboardState(nil))
 
-        // Render stuff
-        command_buffer := sdl.AcquireGPUCommandBuffer(renderer.ctx.device)
-        if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
+        // Spin the cube, as before
+        time := f32(sdl.GetTicks()) / 1000.0
+        transforms[0].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
 
-        swapchain_texture: ^sdl.GPUTexture
-        swapchain_w, swapchain_h: u32
-        if !sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, renderer.ctx.window, &swapchain_texture, 
-            &swapchain_w, &swapchain_h) {
-            log.panicf("Failed to acquire swapchain texture! %s", sdl.GetError())
-        }
-
-        if swapchain_texture != nil {
-            // Make sure the render targets match the swapchain size
-            ensure_render_targets(&renderer.targets, renderer.ctx, swapchain_w, swapchain_h)
-
-            // Start render pass
-            color_target := sdl.GPUColorTargetInfo{
-                texture = swapchain_texture,
-                load_op = .CLEAR,
-                clear_color = {0, 0.0, 0.0, 1},
-                store_op = .STORE,
-            }
-            depth_target := sdl.GPUDepthStencilTargetInfo{
-                texture          = renderer.targets.depth_texture,
-                clear_depth      = 1.0,
-                load_op          = .CLEAR,
-                store_op         = .DONT_CARE,
-                stencil_load_op  = .DONT_CARE,
-                stencil_store_op = .DONT_CARE,
-                cycle            = true,
-            }
-            render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, &depth_target)
-
-            // Bind stuff
-            sdl.BindGPUGraphicsPipeline(render_pass,
-                renderer.wireframe_pipeline if renderer.wireframe else renderer.fill_pipeline)
-
-            texture_binding := sdl.GPUTextureSamplerBinding{texture = texture, sampler = renderer.sampler}
-            sdl.BindGPUFragmentSamplers(render_pass, 0, &texture_binding, 1)
-
-            // Compute uniform data
-            time   := f32(sdl.GetTicks()) / 1000.0
-            aspect := f32(swapchain_w) / f32(swapchain_h)
-
-            view_projection := camera_view_projection(camera, aspect)
-            model           := linalg.matrix4_rotate_f32(time, {1, 1, 0})
-
-            // Push uniform data
-            uniforms := Uniforms{mvp = view_projection * model}
-            sdl.PushGPUVertexUniformData(command_buffer, 0, &uniforms, size_of(uniforms))
-
-            // Draw!!!
-            draw_mesh(render_pass, cube_mesh)
-            sdl.EndGPURenderPass(render_pass)
-        }
-
-        submit_buffer_ok := sdl.SubmitGPUCommandBuffer(command_buffer)
-        if !submit_buffer_ok do log.panicf("Failed submit command buffer! %s", sdl.GetError())
+        render_frame(&renderer, camera, transforms[:], cube_mesh, face_texture)
     }
 }
 
@@ -228,11 +184,98 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
 // Releases everything in reverse order of creation; the device and window go last.
 shutdown_renderer :: proc(r: ^Renderer) {
     device := r.ctx.device
+    for texture in r.textures do sdl.ReleaseGPUTexture(device, texture)
+    for mesh in r.meshes do release_mesh(device, mesh)
+    delete(r.textures)
+    delete(r.meshes)
     destroy_render_targets(device, r.targets)
     sdl.ReleaseGPUSampler(device, r.sampler)
     sdl.ReleaseGPUGraphicsPipeline(device, r.wireframe_pipeline)
     sdl.ReleaseGPUGraphicsPipeline(device, r.fill_pipeline)
     shutdown_renderer_context(r.ctx)
+}
+
+add_mesh :: proc(r: ^Renderer, vertices: []Vertex, indices: []u16) -> MeshHandle {
+    append(&r.meshes, upload_mesh(r.ctx.device, vertices, indices))
+    return MeshHandle(len(r.meshes) - 1)
+}
+
+add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> TextureHandle {
+    append(&r.textures, load_texture(r.ctx.device, file_path, srgb))
+    return TextureHandle(len(r.textures) - 1)
+}
+
+// Always create Transforms with this: a zero-initialized Transform has zero
+// scale and an invalid rotation, which makes the object invisible.
+make_transform :: proc(position := [3]f32{0, 0, 0},
+                       rotation := linalg.QUATERNIONF32_IDENTITY,
+                       scale    := [3]f32{1, 1, 1}) -> Transform {
+    return {position, rotation, scale}
+}
+
+transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
+    return linalg.matrix4_from_trs_f32(t.position, t.rotation, t.scale)
+}
+
+// Draws every transform, then presents the frame.
+// TEMPORARY: mesh and texture are shared by everything until Renderables exist (build step 4).
+render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform,
+    mesh: MeshHandle, texture: TextureHandle) {
+
+    command_buffer := sdl.AcquireGPUCommandBuffer(r.ctx.device)
+    if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
+
+    swapchain_texture: ^sdl.GPUTexture
+    swapchain_w, swapchain_h: u32
+    if !sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, r.ctx.window, &swapchain_texture,
+        &swapchain_w, &swapchain_h) {
+        log.panicf("Failed to acquire swapchain texture! %s", sdl.GetError())
+    }
+
+    // The swapchain texture is nil when there's nothing to draw to (e.g. the window is minimized).
+    // The command buffer must still be submitted.
+    if swapchain_texture != nil {
+        // Make sure the render targets match the swapchain size
+        ensure_render_targets(&r.targets, r.ctx, swapchain_w, swapchain_h)
+
+        // Start render pass
+        color_target := sdl.GPUColorTargetInfo{
+            texture     = swapchain_texture,
+            load_op     = .CLEAR,
+            clear_color = {0, 0, 0, 1},
+            store_op    = .STORE,
+        }
+        depth_target := sdl.GPUDepthStencilTargetInfo{
+            texture          = r.targets.depth_texture,
+            clear_depth      = 1.0,
+            load_op          = .CLEAR,
+            store_op         = .DONT_CARE,
+            stencil_load_op  = .DONT_CARE,
+            stencil_store_op = .DONT_CARE,
+            cycle            = true,
+        }
+        render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, &depth_target)
+
+        // Camera owns the view; the renderer owns the projection, since it knows the aspect ratio
+        aspect          := f32(swapchain_w) / f32(swapchain_h)
+        projection      := perspective(camera.fov, aspect, NEAR_PLANE, FAR_PLANE)
+        view_projection := projection * camera_view(camera)
+
+        sdl.BindGPUGraphicsPipeline(render_pass, r.wireframe_pipeline if r.wireframe else r.fill_pipeline)
+
+        texture_binding := sdl.GPUTextureSamplerBinding{texture = r.textures[texture], sampler = r.sampler}
+        sdl.BindGPUFragmentSamplers(render_pass, 0, &texture_binding, 1)
+
+        for transform in transforms {
+            uniforms := Uniforms{mvp = view_projection * transform_matrix(transform)}
+            sdl.PushGPUVertexUniformData(command_buffer, 0, &uniforms, size_of(uniforms))
+            draw_mesh(render_pass, r.meshes[mesh])
+        }
+
+        sdl.EndGPURenderPass(render_pass)
+    }
+
+    if !sdl.SubmitGPUCommandBuffer(command_buffer) do log.panicf("Failed to submit command buffer! %s", sdl.GetError())
 }
 
 load_shader :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage, 
