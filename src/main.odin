@@ -56,59 +56,32 @@ Transform :: struct {
     scale:    [3]f32,
 }
 
+// Everything the renderer owns. Created by init_renderer, freed by shutdown_renderer.
+Renderer :: struct {
+    ctx:       RenderContext,
+    targets:   RenderTargets,  // created lazily in the main loop, once the swapchain size is known
+    sampler:   ^sdl.GPUSampler, // one default sampler for every texture
+    wireframe: bool,            // global debug toggle (F1)
+
+    // TEMPORARY: these move into a Shader entry in build step 3
+    fill_pipeline, wireframe_pipeline: ^sdl.GPUGraphicsPipeline,
+}
+
 main :: proc() {
     context.logger = log.create_console_logger()
 
     // Initialize renderer
-    render_ctx := init_renderer_context("Archon", debug_mode = true)
-    defer shutdown_renderer_context(render_ctx)
-
-    // Load shaders
-    vert_shader := load_shader(render_ctx.device, "shaders/triangle.vert.spv", .VERTEX, "vertex_main", 
-        num_uniform_buffers = 1)
-    frag_shader := load_shader(render_ctx.device, "shaders/triangle.frag.spv", .FRAGMENT, "fragment_main", 
-        num_samplers = 1)
-
-    // Create pipelines
-    fill_pipeline := create_pipeline(render_ctx, {
-        vertex_shader   = vert_shader, 
-        fragment_shader = frag_shader, 
-    })
-    defer sdl.ReleaseGPUGraphicsPipeline(render_ctx.device, fill_pipeline)
-
-    wireframe_pipeline := create_pipeline(render_ctx, {
-        vertex_shader   = vert_shader, 
-        fragment_shader = frag_shader, 
-        wireframe       = true,
-    })
-    defer sdl.ReleaseGPUGraphicsPipeline(render_ctx.device, wireframe_pipeline)
-
-    // The pipelines have their own compiled copies, so we no longer need these
-    sdl.ReleaseGPUShader(render_ctx.device, vert_shader)
-    sdl.ReleaseGPUShader(render_ctx.device, frag_shader)
+    renderer := init_renderer("Archon", debug_mode = true)
+    defer shutdown_renderer(&renderer)
 
     // Make and upload cube mesh
     cube_vertices, cube_indices := make_cube()
-    cube_mesh := upload_mesh(render_ctx.device, cube_vertices[:], cube_indices[:])
-    defer release_mesh(render_ctx.device, cube_mesh)
+    cube_mesh := upload_mesh(renderer.ctx.device, cube_vertices[:], cube_indices[:])
+    defer release_mesh(renderer.ctx.device, cube_mesh)
 
     // Load texture
-	texture := load_texture(render_ctx.device, "../assets/textures/awesomeface.png")
-	defer sdl.ReleaseGPUTexture(render_ctx.device, texture)
-
-    sampler := sdl.CreateGPUSampler(render_ctx.device, {
-        min_filter     = .LINEAR,     // .NEAREST for pixel art
-        mag_filter     = .LINEAR,
-        mipmap_mode    = .LINEAR,
-        address_mode_u = .REPEAT,     // or .CLAMP_TO_EDGE, .MIRRORED_REPEAT
-        address_mode_v = .REPEAT,
-        address_mode_w = .REPEAT,
-    })
-    defer sdl.ReleaseGPUSampler(render_ctx.device, sampler)
-
-    // Render targets get created lazily inside the main loop
-    render_targets: RenderTargets
-    defer destroy_render_targets(render_ctx.device, render_targets)
+    texture := load_texture(renderer.ctx.device, "../assets/textures/awesomeface.png")
+    defer sdl.ReleaseGPUTexture(renderer.ctx.device, texture)
 
     last_ticks := sdl.GetTicksNS()
 
@@ -116,12 +89,11 @@ main :: proc() {
     sensitivity : f32 = 0.003
     camera := create_camera({0, 0, 3}, fov, sensitivity)
     mouse_captured := true
-    if !sdl.SetWindowRelativeMouseMode(render_ctx.window, mouse_captured) {
+    if !sdl.SetWindowRelativeMouseMode(renderer.ctx.window, mouse_captured) {
         log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
     }
 
     // Main loop
-    wireframe := false
     main_loop: for {
         // Update delta time
         now := sdl.GetTicksNS()
@@ -139,10 +111,10 @@ main :: proc() {
             case .KEY_DOWN:
                 if event.key.scancode == .ESCAPE do break main_loop
                 if event.key.repeat do break
-                if event.key.scancode == .F1 do wireframe = !wireframe
+                if event.key.scancode == .F1 do renderer.wireframe = !renderer.wireframe
                 if event.key.scancode == .TAB {
                     mouse_captured = !mouse_captured
-                    if !sdl.SetWindowRelativeMouseMode(render_ctx.window, mouse_captured) {
+                    if !sdl.SetWindowRelativeMouseMode(renderer.ctx.window, mouse_captured) {
                         log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
                     }
                 }
@@ -157,19 +129,19 @@ main :: proc() {
         update_camera(&camera, delta_time, mouse_dx, mouse_dy, sdl.GetKeyboardState(nil))
 
         // Render stuff
-        command_buffer := sdl.AcquireGPUCommandBuffer(render_ctx.device)
+        command_buffer := sdl.AcquireGPUCommandBuffer(renderer.ctx.device)
         if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
 
         swapchain_texture: ^sdl.GPUTexture
         swapchain_w, swapchain_h: u32
-        if !sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, render_ctx.window, &swapchain_texture, 
+        if !sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, renderer.ctx.window, &swapchain_texture, 
             &swapchain_w, &swapchain_h) {
             log.panicf("Failed to acquire swapchain texture! %s", sdl.GetError())
         }
 
         if swapchain_texture != nil {
             // Make sure the render targets match the swapchain size
-            ensure_render_targets(&render_targets, render_ctx, swapchain_w, swapchain_h)
+            ensure_render_targets(&renderer.targets, renderer.ctx, swapchain_w, swapchain_h)
 
             // Start render pass
             color_target := sdl.GPUColorTargetInfo{
@@ -179,7 +151,7 @@ main :: proc() {
                 store_op = .STORE,
             }
             depth_target := sdl.GPUDepthStencilTargetInfo{
-                texture          = render_targets.depth_texture,
+                texture          = renderer.targets.depth_texture,
                 clear_depth      = 1.0,
                 load_op          = .CLEAR,
                 store_op         = .DONT_CARE,
@@ -190,9 +162,10 @@ main :: proc() {
             render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, &depth_target)
 
             // Bind stuff
-            sdl.BindGPUGraphicsPipeline(render_pass, wireframe_pipeline if wireframe else fill_pipeline)
+            sdl.BindGPUGraphicsPipeline(render_pass,
+                renderer.wireframe_pipeline if renderer.wireframe else renderer.fill_pipeline)
 
-            texture_binding := sdl.GPUTextureSamplerBinding{texture = texture, sampler = sampler}
+            texture_binding := sdl.GPUTextureSamplerBinding{texture = texture, sampler = renderer.sampler}
             sdl.BindGPUFragmentSamplers(render_pass, 0, &texture_binding, 1)
 
             // Compute uniform data
@@ -214,6 +187,52 @@ main :: proc() {
         submit_buffer_ok := sdl.SubmitGPUCommandBuffer(command_buffer)
         if !submit_buffer_ok do log.panicf("Failed submit command buffer! %s", sdl.GetError())
     }
+}
+
+init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
+    r.ctx = init_renderer_context(window_name, debug_mode)
+
+    // TEMPORARY: shader + pipeline creation moves into add_shader in build step 3
+    vert_shader := load_shader(r.ctx.device, "shaders/triangle.vert.spv", .VERTEX, "vertex_main",
+        num_uniform_buffers = 1)
+    frag_shader := load_shader(r.ctx.device, "shaders/triangle.frag.spv", .FRAGMENT, "fragment_main",
+        num_samplers = 1)
+
+    r.fill_pipeline = create_pipeline(r.ctx, {
+        vertex_shader   = vert_shader,
+        fragment_shader = frag_shader,
+    })
+    r.wireframe_pipeline = create_pipeline(r.ctx, {
+        vertex_shader   = vert_shader,
+        fragment_shader = frag_shader,
+        wireframe       = true,
+    })
+
+    // The pipelines have their own compiled copies, so we no longer need these
+    sdl.ReleaseGPUShader(r.ctx.device, vert_shader)
+    sdl.ReleaseGPUShader(r.ctx.device, frag_shader)
+
+    r.sampler = sdl.CreateGPUSampler(r.ctx.device, {
+        min_filter     = .LINEAR,     // .NEAREST for pixel art
+        mag_filter     = .LINEAR,
+        mipmap_mode    = .LINEAR,
+        address_mode_u = .REPEAT,     // or .CLAMP_TO_EDGE, .MIRRORED_REPEAT
+        address_mode_v = .REPEAT,
+        address_mode_w = .REPEAT,
+    })
+    if r.sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
+
+    return
+}
+
+// Releases everything in reverse order of creation; the device and window go last.
+shutdown_renderer :: proc(r: ^Renderer) {
+    device := r.ctx.device
+    destroy_render_targets(device, r.targets)
+    sdl.ReleaseGPUSampler(device, r.sampler)
+    sdl.ReleaseGPUGraphicsPipeline(device, r.wireframe_pipeline)
+    sdl.ReleaseGPUGraphicsPipeline(device, r.fill_pipeline)
+    shutdown_renderer_context(r.ctx)
 }
 
 load_shader :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage, 

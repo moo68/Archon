@@ -23,3 +23,6 @@ perf.data*
 
 # Claude Code local settings (personal; shared settings.json can be committed)
 .claude/settings.local.json
+
+# Architecture scratchpad (local only, not for the repo)
+CLAUDE.md
