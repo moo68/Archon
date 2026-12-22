@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:log"
 import "core:mem"
 import "core:math"
@@ -13,8 +14,17 @@ Vertex :: struct {
     uv:       [2]f32,
 }
 
-Uniforms :: struct {
-    mvp: matrix[4,4]f32,
+// Mirrors struct FrameData in assets/shaders/include/common.hlsl. Change both together.
+// Pushed once per frame to slot 0 of both stages.
+FrameUniforms :: struct {
+    view_projection: matrix[4,4]f32,
+    camera_position: [3]f32,
+    time:            f32,            // fills out camera_position's 16-byte row
+}
+
+// Material params for triangle.hlsl. Mirrors its Material cbuffer.
+TintParams :: struct {
+    tint: [4]f32,
 }
 
 PipelineDesc :: struct {
@@ -25,7 +35,11 @@ PipelineDesc :: struct {
 // Handles are indices into the matching asset array in Renderer.
 MeshHandle     :: distinct u32
 TextureHandle  :: distinct u32
+ShaderHandle   :: distinct u32
 MaterialHandle :: distinct u32
+
+MAX_MATERIAL_TEXTURES :: 4
+MAX_MATERIAL_PARAMS   :: 128
 
 NEAR_PLANE :: 0.1
 FAR_PLANE  :: 100.0
@@ -35,7 +49,18 @@ Mesh :: struct {
     index_count: u32,
 }
 
+// A pair of pipelines (fill + wireframe) plus what the shader expects from a material.
+Shader :: struct {
+    fill, wireframe: ^sdl.GPUGraphicsPipeline,
+    num_textures:    u32,  // fragment samplers the shader declares
+    params_size:     u32,  // byte size of its Material cbuffer (0 = none)
+}
+
+// "Draw with this shader, using these textures and these numbers."
 Material :: struct {
+    shader:   ShaderHandle,
+    textures: [MAX_MATERIAL_TEXTURES]TextureHandle,
+    params:   [MAX_MATERIAL_PARAMS]byte,  // raw contents of the shader's Material cbuffer
 }
 
 RenderContext :: struct {
@@ -68,12 +93,11 @@ Renderer :: struct {
     sampler:   ^sdl.GPUSampler, // one default sampler for every texture
     wireframe: bool,            // global debug toggle (F1)
 
-    // TEMPORARY: these move into a Shader entry in build step 3
-    fill_pipeline, wireframe_pipeline: ^sdl.GPUGraphicsPipeline,
-
     // Asset storage, indexed by handle. Nothing is ever removed.
-    meshes:   [dynamic]Mesh,
-    textures: [dynamic]^sdl.GPUTexture,
+    meshes:    [dynamic]Mesh,
+    textures:  [dynamic]^sdl.GPUTexture,
+    shaders:   [dynamic]Shader,
+    materials: [dynamic]Material,
 }
 
 main :: proc() {
@@ -87,6 +111,8 @@ main :: proc() {
     cube_vertices, cube_indices := make_cube()
     cube_mesh := add_mesh(&renderer, cube_vertices[:], cube_indices[:])
     face_texture := add_texture(&renderer, "../assets/textures/awesomeface.png")
+    textured     := add_shader(&renderer, "triangle", num_textures = 1, params_size = size_of(TintParams))
+    face_material := add_material(&renderer, textured, {face_texture}, TintParams{tint = {1, 1, 1, 1}})
 
     transforms: [dynamic]Transform
     defer delete(transforms)
@@ -141,32 +167,12 @@ main :: proc() {
         time := f32(sdl.GetTicks()) / 1000.0
         transforms[0].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
 
-        render_frame(&renderer, camera, transforms[:], cube_mesh, face_texture)
+        render_frame(&renderer, camera, transforms[:], cube_mesh, face_material)
     }
 }
 
 init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     r.ctx = init_renderer_context(window_name, debug_mode)
-
-    // TEMPORARY: shader + pipeline creation moves into add_shader in build step 3
-    vert_shader := load_shader(r.ctx.device, "shaders/triangle.vert.spv", .VERTEX, "vertex_main",
-        num_uniform_buffers = 1)
-    frag_shader := load_shader(r.ctx.device, "shaders/triangle.frag.spv", .FRAGMENT, "fragment_main",
-        num_samplers = 1)
-
-    r.fill_pipeline = create_pipeline(r.ctx, {
-        vertex_shader   = vert_shader,
-        fragment_shader = frag_shader,
-    })
-    r.wireframe_pipeline = create_pipeline(r.ctx, {
-        vertex_shader   = vert_shader,
-        fragment_shader = frag_shader,
-        wireframe       = true,
-    })
-
-    // The pipelines have their own compiled copies, so we no longer need these
-    sdl.ReleaseGPUShader(r.ctx.device, vert_shader)
-    sdl.ReleaseGPUShader(r.ctx.device, frag_shader)
 
     r.sampler = sdl.CreateGPUSampler(r.ctx.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
@@ -184,14 +190,18 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
 // Releases everything in reverse order of creation; the device and window go last.
 shutdown_renderer :: proc(r: ^Renderer) {
     device := r.ctx.device
+    for shader in r.shaders {
+        sdl.ReleaseGPUGraphicsPipeline(device, shader.wireframe)
+        sdl.ReleaseGPUGraphicsPipeline(device, shader.fill)
+    }
     for texture in r.textures do sdl.ReleaseGPUTexture(device, texture)
     for mesh in r.meshes do release_mesh(device, mesh)
+    delete(r.materials)
+    delete(r.shaders)
     delete(r.textures)
     delete(r.meshes)
     destroy_render_targets(device, r.targets)
     sdl.ReleaseGPUSampler(device, r.sampler)
-    sdl.ReleaseGPUGraphicsPipeline(device, r.wireframe_pipeline)
-    sdl.ReleaseGPUGraphicsPipeline(device, r.fill_pipeline)
     shutdown_renderer_context(r.ctx)
 }
 
@@ -203,6 +213,58 @@ add_mesh :: proc(r: ^Renderer, vertices: []Vertex, indices: []u16) -> MeshHandle
 add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> TextureHandle {
     append(&r.textures, load_texture(r.ctx.device, file_path, srgb))
     return TextureHandle(len(r.textures) - 1)
+}
+
+// Loads build/shaders/<name>.vert.spv and <name>.frag.spv (as produced by run.sh)
+// and creates fill + wireframe pipelines from them.
+// Every shader follows the uniform slot convention in include/common.hlsl,
+// so both stages always get 2 uniform buffers.
+add_shader :: proc(r: ^Renderer, name: string, num_textures: u32, params_size: u32,
+    double_sided := false) -> ShaderHandle {
+
+    assert(num_textures <= MAX_MATERIAL_TEXTURES && params_size <= MAX_MATERIAL_PARAMS)
+
+    vert_path := fmt.ctprintf("shaders/%s.vert.spv", name)
+    frag_path := fmt.ctprintf("shaders/%s.frag.spv", name)
+    vert_shader := load_shader(r.ctx.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
+    frag_shader := load_shader(r.ctx.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 2,
+        num_samplers = num_textures)
+
+    shader := Shader{num_textures = num_textures, params_size = params_size}
+    shader.fill = create_pipeline(r.ctx, {
+        vertex_shader   = vert_shader,
+        fragment_shader = frag_shader,
+        double_sided    = double_sided,
+    })
+    shader.wireframe = create_pipeline(r.ctx, {
+        vertex_shader   = vert_shader,
+        fragment_shader = frag_shader,
+        double_sided    = double_sided,
+        wireframe       = true,
+    })
+
+    // The pipelines have their own compiled copies, so we no longer need these
+    sdl.ReleaseGPUShader(r.ctx.device, vert_shader)
+    sdl.ReleaseGPUShader(r.ctx.device, frag_shader)
+
+    append(&r.shaders, shader)
+    return ShaderHandle(len(r.shaders) - 1)
+}
+
+// params must be the Odin struct mirroring the shader's Material cbuffer
+// (or struct{}{} for a shader without one). Watch the 16-byte packing rules.
+add_material :: proc(r: ^Renderer, shader: ShaderHandle, textures: []TextureHandle, params: $T) -> MaterialHandle {
+    #assert(size_of(T) <= MAX_MATERIAL_PARAMS)
+    params := params
+    s := r.shaders[shader]
+    assert(size_of(T) == int(s.params_size), "add_material: params don't match the shader's params_size")
+    assert(len(textures) == int(s.num_textures), "add_material: wrong number of textures for the shader")
+
+    m := Material{shader = shader}
+    copy(m.textures[:], textures)
+    mem.copy(&m.params, &params, size_of(T))
+    append(&r.materials, m)
+    return MaterialHandle(len(r.materials) - 1)
 }
 
 // Always create Transforms with this: a zero-initialized Transform has zero
@@ -218,9 +280,9 @@ transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
 }
 
 // Draws every transform, then presents the frame.
-// TEMPORARY: mesh and texture are shared by everything until Renderables exist (build step 4).
+// TEMPORARY: mesh and material are shared by everything until Renderables exist (build step 4).
 render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform,
-    mesh: MeshHandle, texture: TextureHandle) {
+    mesh: MeshHandle, material: MaterialHandle) {
 
     command_buffer := sdl.AcquireGPUCommandBuffer(r.ctx.device)
     if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
@@ -256,19 +318,38 @@ render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform,
         }
         render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, &depth_target)
 
-        // Camera owns the view; the renderer owns the projection, since it knows the aspect ratio
-        aspect          := f32(swapchain_w) / f32(swapchain_h)
-        projection      := perspective(camera.fov, aspect, NEAR_PLANE, FAR_PLANE)
-        view_projection := projection * camera_view(camera)
-
-        sdl.BindGPUGraphicsPipeline(render_pass, r.wireframe_pipeline if r.wireframe else r.fill_pipeline)
-
-        texture_binding := sdl.GPUTextureSamplerBinding{texture = r.textures[texture], sampler = r.sampler}
-        sdl.BindGPUFragmentSamplers(render_pass, 0, &texture_binding, 1)
+        // Frame uniforms: pushed once, and stay in effect for every draw in this command buffer.
+        // Camera owns the view; the renderer owns the projection, since it knows the aspect ratio.
+        aspect     := f32(swapchain_w) / f32(swapchain_h)
+        projection := perspective(camera.fov, aspect, NEAR_PLANE, FAR_PLANE)
+        frame := FrameUniforms{
+            view_projection = projection * camera_view(camera),
+            camera_position = camera.position,
+            time            = f32(sdl.GetTicks()) / 1000.0,
+        }
+        sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
+        sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))
 
         for transform in transforms {
-            uniforms := Uniforms{mvp = view_projection * transform_matrix(transform)}
-            sdl.PushGPUVertexUniformData(command_buffer, 0, &uniforms, size_of(uniforms))
+            mat    := r.materials[material]
+            shader := r.shaders[mat.shader]
+            model  := transform_matrix(transform)
+
+            sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe if r.wireframe else shader.fill)
+
+            if shader.num_textures > 0 {
+                bindings: [MAX_MATERIAL_TEXTURES]sdl.GPUTextureSamplerBinding
+                for i in 0..<shader.num_textures {
+                    bindings[i] = {texture = r.textures[mat.textures[i]], sampler = r.sampler}
+                }
+                sdl.BindGPUFragmentSamplers(render_pass, 0, &bindings[0], shader.num_textures)
+            }
+
+            sdl.PushGPUVertexUniformData(command_buffer, 1, &model, size_of(model))
+            if shader.params_size > 0 {
+                sdl.PushGPUFragmentUniformData(command_buffer, 1, &mat.params, shader.params_size)
+            }
+
             draw_mesh(render_pass, r.meshes[mesh])
         }
 

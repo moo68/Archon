@@ -1,6 +1,9 @@
-cbuffer Uniforms : register(b0, space1) {
-    float4x4 mvp;
-}
+#include "common.hlsl"
+
+// Mirrors TintParams in main.odin
+cbuffer Material : register(b1, space3) {
+    float4 tint;
+};
 
 Texture2D my_texture : register(t0, space2);
 SamplerState texture_sample : register(s0, space2);
@@ -19,13 +22,12 @@ struct VertexOutput {
 
 VertexOutput vertex_main(VertexInput input) {
     VertexOutput output;
-    output.position = mul(mvp, float4(input.position, 1.0));
+    output.position = mul(frame_vs.view_projection, mul(model, float4(input.position, 1.0)));
     output.color    = input.color;
     output.uv       = input.uv;
     return output;
 }
 
 float4 fragment_main(VertexOutput input) : SV_Target0 {
-    return my_texture.Sample(texture_sample, input.uv) * float4(input.color, 0.5);
+    return my_texture.Sample(texture_sample, input.uv) * float4(input.color, 0.5) * tint;
 }
-

@@ -14,7 +14,9 @@ BIN="$BUILD_DIR/archon"
 
 mkdir -p "$SHADER_OUT_DIR"
 
-# Shaders: HLSL -> SPIR-V. Each .hlsl file can define any of these entry points:
+# Shaders: HLSL -> SPIR-V. Shared code lives in assets/shaders/include/ and is
+# only #included, never compiled on its own. Each .hlsl file directly in
+# assets/shaders/ can define any of these entry points:
 #   vertex_main   -> build/shaders/<name>.vert.spv
 #   fragment_main -> build/shaders/<name>.frag.spv
 #   compute_main  -> build/shaders/<name>.comp.spv
@@ -23,7 +25,7 @@ compile_stage() { # <file> <entry point> <stage>
     name="$(basename "$1" .hlsl)"
     out="$SHADER_OUT_DIR/$name.$3.spv"
     echo "shader  $1 ($2) -> $out"
-    glslc -x hlsl -fshader-stage="$3" -fentry-point="$2" "$1" -o "$out"
+    glslc -x hlsl -I "$SHADER_SRC_DIR/include" -fshader-stage="$3" -fentry-point="$2" "$1" -o "$out"
 }
 
 shopt -s nullglob
