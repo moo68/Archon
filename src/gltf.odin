@@ -8,15 +8,25 @@ package main
 // model shares the model's one Transform. Real parent/child transforms
 // replace this later.
 //
+// Materials: only baseColorFactor and baseColorTexture are imported, drawn with
+// an unlit-compatible shader (Unlit_Params + one texture). Image files are
+// loaded relative to the .gltf; images embedded in buffers or data URIs aren't
+// supported. glTF samplers are ignored (everything uses default_sampler).
+//
 // Not supported: .glb, skins, animation, morph targets, extensions.
 
+import "core:fmt"
 import "core:log"
 import "core:math/linalg"
+import "core:path/filepath"
 import "vendor:cgltf"
 
-// STEP 1 (geometry only): every part uses the given material.
-// Step 2 replaces this with per-primitive materials from the file.
-add_model :: proc(r: ^Renderer, path: cstring, material: Material_Handle) -> Model_Handle {
+// shader must take Unlit_Params and one texture (e.g. unlit.hlsl).
+add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_Handle {
+    s := r.shaders[shader]
+    assert(s.params_size == size_of(Unlit_Params) && s.num_textures == 1,
+        "add_model: the shader must take Unlit_Params and one texture")
+
     options: cgltf.options
     data, result := cgltf.parse_file(options, path)
     if result != .success do log.panicf("Failed to parse glTF %s: %v", path, result)
@@ -28,6 +38,17 @@ add_model :: proc(r: ^Renderer, path: cstring, material: Material_Handle) -> Mod
     if result = cgltf.validate(data); result != .success {
         log.panicf("Invalid glTF %s: %v", path, result)
     }
+
+    // One Material per glTF material, plus the glTF default (white, untextured)
+    // at the end for primitives without one. Each image loads at most once.
+    image_textures := make([]Maybe(Texture_Handle), len(data.images))
+    defer delete(image_textures)
+    materials := make([]Material_Handle, len(data.materials) + 1)
+    defer delete(materials)
+    for &gltf_material, i in data.materials {
+        materials[i] = add_gltf_material(r, data, &gltf_material, shader, path, image_textures)
+    }
+    default_material := add_material(r, shader, {r.white_texture}, Unlit_Params{base_color = 1})
 
     model: Model
     // Every node with a mesh, in any scene. node_transform_world walks up the
@@ -50,6 +71,8 @@ add_model :: proc(r: ^Renderer, path: cstring, material: Material_Handle) -> Mod
                 log.warnf("%s: skipping a primitive without POSITION", path)
                 continue
             }
+            material := default_material
+            if primitive.material != nil do material = materials[cgltf.material_index(data, primitive.material)]
             append(&model.parts, Model_Part{mesh = mesh, material = material})
         }
     }
@@ -97,6 +120,10 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
     }
     if len(data.positions) == 0 do return 0, false
 
+    // Unlit shaders read UVs, so a mesh without them gets all zeros
+    // (which samples one texel; untextured materials use the white texture anyway).
+    if len(data.uvs) == 0 do data.uvs = make([][2]f32, len(data.positions))
+
     // Indices: unpacked as u32, or 0..n-1 for a non-indexed primitive
     if primitive.indices != nil {
         data.indices = make([]u32, primitive.indices.count)
@@ -113,6 +140,57 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
     for &n in data.normals do n = linalg.normalize(normal_matrix * n)
 
     return add_mesh(r, data), true
+}
+
+// Creates a Material from a glTF material's base color factor and texture.
+// The texture is loaded on first use and remembered in image_textures.
+@(private="file")
+add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf.material,
+    shader: Shader_Handle, gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
+
+    params := Unlit_Params{base_color = 1}
+    texture := r.white_texture
+
+    if gltf_material.has_pbr_metallic_roughness {
+        pbr := gltf_material.pbr_metallic_roughness
+        params.base_color = pbr.base_color_factor
+
+        if pbr.base_color_texture.texture != nil {
+            if pbr.base_color_texture.texcoord != 0 {
+                log.warnf("%s: base color texture uses TEXCOORD_%d; only TEXCOORD_0 is loaded",
+                    gltf_path, pbr.base_color_texture.texcoord)
+            }
+            image := pbr.base_color_texture.texture.image_
+            index := cgltf.image_index(data, image)
+            if loaded, ok := image_textures[index].?; ok {
+                texture = loaded
+            } else {
+                texture = add_gltf_image_texture(r, image, gltf_path)
+                image_textures[index] = texture
+            }
+        }
+    }
+    return add_material(r, shader, {texture}, params)
+}
+
+// Loads an image file referred to by a .gltf, relative to the .gltf's folder.
+// Base color is color data, so it's loaded as sRGB.
+@(private="file")
+add_gltf_image_texture :: proc(r: ^Renderer, image: ^cgltf.image, gltf_path: cstring) -> Texture_Handle {
+    if image.uri == nil || image.buffer_view != nil {
+        log.panicf("%s: images stored in buffers aren't supported (only image files)", gltf_path)
+    }
+    uri := string(image.uri)
+    if len(uri) >= 5 && uri[:5] == "data:" {
+        log.panicf("%s: embedded (data URI) images aren't supported (only image files)", gltf_path)
+    }
+
+    // URIs can be percent-encoded ("my%20texture.png"); decode in place
+    _ = cgltf.decode_uri(transmute([^]byte)image.uri)
+
+    folder := filepath.dir(string(gltf_path)) // a substring, no allocation
+    image_path := fmt.ctprintf("%s/%s", folder, image.uri)
+    return add_texture(r, image_path, srgb = true)
 }
 
 // Unpacks a float accessor (converting normalized integers) into a new slice

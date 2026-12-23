@@ -90,6 +90,12 @@ add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> Texture_H
     return Texture_Handle(len(r.textures) - 1)
 }
 
+// Params for unlit.hlsl, the engine shader glTF models are drawn with.
+// Mirrors its Material_Params cbuffer.
+Unlit_Params :: struct {
+    base_color: [4]f32,
+}
+
 // A model is a list of parts, one per mesh primitive (e.g. from a glTF file).
 // Spawn it with add_model_entities: one entity per part, all sharing one Transform.
 Model_Part :: struct {
@@ -375,10 +381,15 @@ upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels:
 load_texture :: proc(device: ^sdl.GPUDevice, file_path: cstring, srgb := true) -> (^sdl.GPUTexture) {
     width, height, channels: i32
     pixels := stbi.load(file_path, &width, &height, &channels, 4)
-    if pixels == nil do log.panicf("Failed to load texture! %s", stbi.failure_reason())
+    if pixels == nil do log.panicf("Failed to load texture %s! %s", file_path, stbi.failure_reason())
 
     defer stbi.image_free(pixels)
 
+    return create_texture(device, pixels, width, height, srgb)
+}
+
+// Creates a sampled RGBA8 texture from pixels (width * height * 4 bytes) and uploads them.
+create_texture :: proc(device: ^sdl.GPUDevice, pixels: [^]u8, width, height: i32, srgb := true) -> ^sdl.GPUTexture {
     texture := sdl.CreateGPUTexture(device, {
         type                 = .D2,
         format               = .R8G8B8A8_UNORM_SRGB if srgb else .R8G8B8A8_UNORM,

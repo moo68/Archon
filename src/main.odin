@@ -35,6 +35,10 @@ main :: proc() {
     defer delete(transforms)
     defer delete(renderables)
 
+    // Engine shaders (permanent). unlit draws glTF models (see add_model).
+    unlit := add_shader(&renderer, "unlit", {.Position, .UV},
+        num_textures = 1, params_size = size_of(Unlit_Params))
+
     // ======================================================================
     // TEMPORARY TEST SCENE (build step 5). Not permanent structure!
     // Exists only to prove the asset/material/renderable system works:
@@ -71,9 +75,9 @@ main :: proc() {
     add_entity(&transforms, &renderables, make_transform(position = {1, 1, -2}, scale = 0.5),
         {mesh = cube_mesh, material = cyan_material})
 
-    // glTF models (geometry only for now; step 2 adds their own materials)
-    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", orange_material)
-    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", cyan_material)
+    // glTF models, with their own materials (base color + texture), drawn by the unlit shader
+    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", unlit)
+    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", unlit)
     add_model_entities(&transforms, &renderables, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
     add_model_entities(&transforms, &renderables, &renderer, gltf_cube, make_transform(position = {3, 0, -1}, scale = 0.5))
     // ===================== END TEMPORARY TEST SCENE =======================

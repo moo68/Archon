@@ -47,6 +47,7 @@ Renderer :: struct {
 
     // Built on the core
     default_sampler: ^sdl.GPUSampler,  // used for every texture
+    white_texture:   Texture_Handle,   // 1x1 white, for materials without a texture (e.g. glTF base color only)
     show_wireframe:  bool,             // global debug toggle (F1)
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
 
@@ -99,6 +100,10 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
         address_mode_w = .REPEAT,
     })
     if r.default_sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
+
+    white_pixel := [4]u8{255, 255, 255, 255}
+    append(&r.textures, create_texture(r.device, &white_pixel[0], 1, 1))
+    r.white_texture = Texture_Handle(len(r.textures) - 1)
 
     return
 }
