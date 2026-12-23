@@ -53,6 +53,7 @@ Mesh_Handle     :: distinct u32
 Texture_Handle  :: distinct u32
 Shader_Handle   :: distinct u32
 Material_Handle :: distinct u32
+Model_Handle    :: distinct u32
 
 MAX_MATERIAL_TEXTURES :: 4
 MAX_MATERIAL_PARAMS   :: 128
@@ -87,6 +88,16 @@ add_mesh :: proc(r: ^Renderer, data: Mesh_Data) -> Mesh_Handle {
 add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> Texture_Handle {
     append(&r.textures, load_texture(r.device, file_path, srgb))
     return Texture_Handle(len(r.textures) - 1)
+}
+
+// A model is a list of parts, one per mesh primitive (e.g. from a glTF file).
+// Spawn it with add_model_entities: one entity per part, all sharing one Transform.
+Model_Part :: struct {
+    mesh:     Mesh_Handle,
+    material: Material_Handle,
+}
+Model :: struct {
+    parts: [dynamic]Model_Part,
 }
 
 // Loads build/shaders/<name>.vert.spv and <name>.frag.spv (as produced by run.sh)

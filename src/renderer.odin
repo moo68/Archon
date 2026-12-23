@@ -57,6 +57,7 @@ Renderer :: struct {
     textures:  [dynamic]^sdl.GPUTexture,
     shaders:   [dynamic]Shader,
     materials: [dynamic]Material,
+    models:    [dynamic]Model,      // refer to meshes and materials above
 }
 
 init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
@@ -111,6 +112,8 @@ shutdown_renderer :: proc(r: ^Renderer) {
     }
     for texture in r.textures do sdl.ReleaseGPUTexture(device, texture)
     for mesh in r.meshes do destroy_mesh(device, mesh)
+    for model in r.models do delete(model.parts)
+    delete(r.models)
     delete(r.materials)
     delete(r.shaders)
     delete(r.textures)

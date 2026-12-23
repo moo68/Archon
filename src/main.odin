@@ -70,6 +70,12 @@ main :: proc() {
         {mesh = cube_mesh, material = orange_material})
     add_entity(&transforms, &renderables, make_transform(position = {1, 1, -2}, scale = 0.5),
         {mesh = cube_mesh, material = cyan_material})
+
+    // glTF models (geometry only for now; step 2 adds their own materials)
+    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", orange_material)
+    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", cyan_material)
+    add_model_entities(&transforms, &renderables, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
+    add_model_entities(&transforms, &renderables, &renderer, gltf_cube, make_transform(position = {3, 0, -1}, scale = 0.5))
     // ===================== END TEMPORARY TEST SCENE =======================
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)

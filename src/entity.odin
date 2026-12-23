@@ -37,6 +37,18 @@ add_entity :: proc(transforms: ^[dynamic]Transform, renderables: ^[dynamic]Rende
     return Entity(len(transforms) - 1)
 }
 
+// Adds one entity per part of the model, all with the same transform.
+// Returns the first one; the model's entities are consecutive.
+add_model_entities :: proc(transforms: ^[dynamic]Transform, renderables: ^[dynamic]Renderable,
+    r: ^Renderer, model: Model_Handle, transform: Transform) -> (first: Entity) {
+
+    first = Entity(len(transforms))
+    for part in r.models[model].parts {
+        add_entity(transforms, renderables, transform, {mesh = part.mesh, material = part.material})
+    }
+    return first
+}
+
 transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
     return linalg.matrix4_from_trs_f32(t.position, t.rotation, t.scale)
 }
