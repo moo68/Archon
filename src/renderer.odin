@@ -126,7 +126,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
 // Draws every renderable, then presents the frame.
 // What gets drawn is driven by renderables; transforms are only looked up for them.
 // The renderer only sees component slices, never "entities".
-render_frame :: proc(r: ^Renderer, cam: Camera, transforms: []Transform, renderables: []Renderable) {
+render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, transforms: []Transform, renderables: []Renderable) {
     assert(len(transforms) == len(renderables), "render_frame: component arrays out of sync")
 
     command_buffer := sdl.AcquireGPUCommandBuffer(r.device)
@@ -170,7 +170,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, transforms: []Transform, rendera
         frame := Frame_Uniforms{
             view_projection = projection * camera_view_matrix(cam),
             camera_position = cam.position,
-            time            = f32(sdl.GetTicks()) / 1000.0,
+            time            = time,
         }
         sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
         sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))

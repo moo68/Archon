@@ -6,7 +6,6 @@ package main
 import "core:log"
 import "core:math"
 import "core:math/linalg"
-import sdl "vendor:sdl3"
 
 // Material params for textured.hlsl. Mirrors its Material_Params cbuffer.
 // Convention: a shader's params struct is named <Shader_Name>_Params.
@@ -72,20 +71,16 @@ main :: proc() {
         {mesh = cube_mesh, material = cyan_material})
     // ===================== END TEMPORARY TEST SCENE =======================
 
-    last_ticks := sdl.GetTicksNS()
-
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
 
     input: Input
     set_mouse_captured(&input, renderer.window, true)
 
+    clock := make_clock()
+
     // Main loop
     for {
-        // Update delta time
-        now := sdl.GetTicksNS()
-        delta_time := f32(now - last_ticks) / 1e9
-        last_ticks = now
-        delta_time = min(delta_time, 0.1) // a long stall (debugger, window drag) shouldn't teleport the camera
+        update_clock(&clock)
 
         // Input, then what it means (app-level key bindings)
         poll_input(&input)
@@ -93,13 +88,12 @@ main :: proc() {
         if key_pressed(input, .F1) do renderer.show_wireframe = !renderer.show_wireframe
         if key_pressed(input, .TAB) do set_mouse_captured(&input, renderer.window, !input.mouse_captured)
 
-        update_fly_camera(&camera, delta_time, input)
+        update_fly_camera(&camera, clock.delta_time, input)
 
         // TEMPORARY (test scene): spin one cube
-        time := f32(sdl.GetTicks()) / 1000.0
-        transforms[spinning_cube].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
+        transforms[spinning_cube].rotation = linalg.quaternion_angle_axis_f32(clock.time, {1, 1, 0})
 
-        render_frame(&renderer, camera, transforms[:], renderables[:])
+        render_frame(&renderer, camera, clock.time, transforms[:], renderables[:])
     }
 }
 
