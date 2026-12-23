@@ -10,13 +10,13 @@ SamplerState base_sampler : register(s0, space2);
 
 struct VertexInput {
     [[vk::location(0)]] float3 position : TEXCOORD0;
-    [[vk::location(1)]] float3 color    : TEXCOORD1;
     [[vk::location(2)]] float2 uv       : TEXCOORD2;
+    [[vk::location(3)]] float4 color    : TEXCOORD3;
 };
 
 struct VertexOutput {
     float4 position : SV_Position;
-    float3 color    : TEXCOORD0;
+    float4 color    : TEXCOORD0;
     float2 uv       : TEXCOORD1;
 };
 
@@ -29,5 +29,5 @@ VertexOutput vertex_main(VertexInput input) {
 }
 
 float4 fragment_main(VertexOutput input) : SV_Target0 {
-    return base_texture.Sample(base_sampler, input.uv) * float4(input.color, 0.5) * tint;
+    return base_texture.Sample(base_sampler, input.uv) * float4(input.color.rgb, 0.5) * tint;
 }

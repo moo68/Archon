@@ -17,6 +17,7 @@ Frame_Uniforms :: struct {
 
 Pipeline_Desc :: struct {
     vertex_stage, fragment_stage: ^sdl.GPUShader,
+    attributes:              Vertex_Attributes, // one vertex buffer slot per attribute, in enum order
     wireframe, double_sided: bool,
 }
 
@@ -195,7 +196,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, transforms: []Transfo
                 sdl.PushGPUFragmentUniformData(command_buffer, 1, &mat.params, shader.params_size)
             }
 
-            draw_mesh(render_pass, r.meshes[renderable.mesh])
+            draw_mesh(render_pass, r.meshes[renderable.mesh], shader.attributes)
         }
 
         sdl.EndGPURenderPass(render_pass)
@@ -231,17 +232,25 @@ create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureForma
 create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsPipeline) {
     color_target_description := sdl.GPUColorTargetDescription{format = r.color_format}
 
-    // Every pipeline uses the Vertex layout for now. When a second vertex
-    // format shows up, this is what moves into Pipeline_Desc.
-    vertex_buffer_description := sdl.GPUVertexBufferDescription{
-        slot       = 0,
-        pitch      = size_of(Vertex),
-        input_rate = .VERTEX,
-    }
-    vertex_attributes := [3]sdl.GPUVertexAttribute{
-        {location = 0, buffer_slot = 0, format = .FLOAT3, offset = u32(offset_of(Vertex, position))},
-        {location = 1, buffer_slot = 0, format = .FLOAT3, offset = u32(offset_of(Vertex, color))},
-        {location = 2, buffer_slot = 0, format = .FLOAT2, offset = u32(offset_of(Vertex, uv))},
+    // Separate streams: each attribute the shader reads gets its own buffer slot
+    // (packed from 0, in enum order) and starts at offset 0 in its own buffer.
+    // The location comes from the enum value; draw_mesh binds buffers in the same order.
+    buffer_descriptions: [len(Vertex_Attribute)]sdl.GPUVertexBufferDescription
+    vertex_attributes:   [len(Vertex_Attribute)]sdl.GPUVertexAttribute
+    num_slots: u32 = 0
+    for attribute in desc.attributes {
+        buffer_descriptions[num_slots] = {
+            slot       = num_slots,
+            pitch      = VERTEX_ATTRIBUTE_SIZE[attribute],
+            input_rate = .VERTEX,
+        }
+        vertex_attributes[num_slots] = {
+            location    = u32(attribute),
+            buffer_slot = num_slots,
+            format      = VERTEX_ATTRIBUTE_FORMAT[attribute],
+            offset      = 0,
+        }
+        num_slots += 1
     }
 
     pipeline := sdl.CreateGPUGraphicsPipeline(r.device, {
@@ -249,10 +258,10 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
         fragment_shader = desc.fragment_stage,
         primitive_type  = .TRIANGLELIST,
         vertex_input_state = {
-            vertex_buffer_descriptions = &vertex_buffer_description,
-            num_vertex_buffers         = 1,
+            vertex_buffer_descriptions = &buffer_descriptions[0],
+            num_vertex_buffers         = num_slots,
             vertex_attributes          = &vertex_attributes[0],
-            num_vertex_attributes      = len(vertex_attributes),
+            num_vertex_attributes      = num_slots,
         },
         rasterizer_state = {
             fill_mode         = .LINE if desc.wireframe else .FILL,
@@ -277,10 +286,21 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
     return pipeline
 }
 
-draw_mesh :: proc(render_pass: ^sdl.GPURenderPass, mesh: Mesh) {
-    vertex_binding := sdl.GPUBufferBinding{buffer = mesh.vertex_buffer, offset = 0}
-    sdl.BindGPUVertexBuffers(render_pass, 0, &vertex_binding, 1)
-    sdl.BindGPUIndexBuffer(render_pass, {buffer = mesh.index_buffer, offset = 0}, ._16BIT)
+// attributes is what the shader reads (Shader.attributes). Binds just those
+// streams, in the same slot order create_pipeline used. Extra streams the mesh
+// has are simply not bound.
+draw_mesh :: proc(render_pass: ^sdl.GPURenderPass, mesh: Mesh, attributes: Vertex_Attributes) {
+    missing := attributes - mesh.attributes
+    if missing != {} do log.panicf("draw_mesh: the shader reads %v, which the mesh doesn't have", missing)
+
+    bindings: [len(Vertex_Attribute)]sdl.GPUBufferBinding
+    num_slots: u32 = 0
+    for attribute in attributes {
+        bindings[num_slots] = {buffer = mesh.vertex_buffers[attribute], offset = 0}
+        num_slots += 1
+    }
+    sdl.BindGPUVertexBuffers(render_pass, 0, &bindings[0], num_slots)
+    sdl.BindGPUIndexBuffer(render_pass, {buffer = mesh.index_buffer, offset = 0}, ._32BIT)
     sdl.DrawGPUIndexedPrimitives(render_pass, mesh.num_indices, 1, 0, 0, 0)
 }
 

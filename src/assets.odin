@@ -7,13 +7,45 @@ package main
 import "core:fmt"
 import "core:log"
 import "core:mem"
+import "core:slice"
 import sdl "vendor:sdl3"
 import stbi "vendor:stb/image"
 
-Vertex :: struct {
-    position: [3]f32,
-    color:    [3]f32,
-    uv:       [2]f32,
+// Vertex data is stored as separate streams: one GPU buffer per attribute.
+// Each attribute kind has a fixed shader location (its enum value) and a fixed
+// format, the same in every shader (see the table in include/common.hlsl).
+// Add new kinds at the end, so existing locations never change.
+// (The tables below are @(rodata) globals because Odin constants can't be
+// indexed with a runtime value.)
+Vertex_Attribute :: enum u32 {
+    Position = 0, // float3
+    Normal   = 1, // float3
+    UV       = 2, // float2
+    Color    = 3, // float4
+}
+Vertex_Attributes :: bit_set[Vertex_Attribute]
+
+@(rodata) VERTEX_ATTRIBUTE_FORMAT := [Vertex_Attribute]sdl.GPUVertexElementFormat{
+    .Position = .FLOAT3,
+    .Normal   = .FLOAT3,
+    .UV       = .FLOAT2,
+    .Color    = .FLOAT4,
+}
+@(rodata) VERTEX_ATTRIBUTE_SIZE := [Vertex_Attribute]u32{
+    .Position = size_of([3]f32),
+    .Normal   = size_of([3]f32),
+    .UV       = size_of([2]f32),
+    .Color    = size_of([4]f32),
+}
+
+// CPU-side mesh input for create_mesh / add_mesh. Leave a slice empty if the
+// mesh doesn't have that attribute; every other slice must be as long as positions.
+Mesh_Data :: struct {
+    positions: [][3]f32,
+    normals:   [][3]f32,
+    uvs:       [][2]f32,
+    colors:    [][4]f32,
+    indices:   []u32,
 }
 
 // Handles are indices into the matching asset array in Renderer.
@@ -26,15 +58,18 @@ MAX_MATERIAL_TEXTURES :: 4
 MAX_MATERIAL_PARAMS   :: 128
 
 Mesh :: struct {
-    vertex_buffer, index_buffer: ^sdl.GPUBuffer,
-    num_indices: u32,
+    vertex_buffers: [Vertex_Attribute]^sdl.GPUBuffer, // nil for attributes the mesh doesn't have
+    attributes:     Vertex_Attributes,                // which vertex_buffers exist
+    index_buffer:   ^sdl.GPUBuffer,                   // u32 indices
+    num_indices:    u32,
 }
 
 // A pair of pipelines (fill + wireframe) plus what the shader expects from a material.
 Shader :: struct {
     fill_pipeline, wireframe_pipeline: ^sdl.GPUGraphicsPipeline,
-    num_textures: u32,  // fragment samplers the shader declares
-    params_size:  u32,  // byte size of its Material_Params cbuffer (0 = none)
+    attributes:   Vertex_Attributes, // vertex attributes the shader reads; a mesh must have all of them
+    num_textures: u32,               // fragment samplers the shader declares
+    params_size:  u32,               // byte size of its Material_Params cbuffer (0 = none)
 }
 
 // "Draw with this shader, using these textures and these numbers."
@@ -44,8 +79,8 @@ Material :: struct {
     params:   [MAX_MATERIAL_PARAMS]byte,  // raw contents of the shader's Material_Params cbuffer
 }
 
-add_mesh :: proc(r: ^Renderer, vertices: []Vertex, indices: []u16) -> Mesh_Handle {
-    append(&r.meshes, create_mesh(r.device, vertices, indices))
+add_mesh :: proc(r: ^Renderer, data: Mesh_Data) -> Mesh_Handle {
+    append(&r.meshes, create_mesh(r.device, data))
     return Mesh_Handle(len(r.meshes) - 1)
 }
 
@@ -58,8 +93,9 @@ add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> Texture_H
 // and creates fill + wireframe pipelines from them.
 // Every shader follows the uniform slot convention in include/common.hlsl,
 // so both stages always get 2 uniform buffers.
-add_shader :: proc(r: ^Renderer, name: string, num_textures: u32, params_size: u32,
-    double_sided := false) -> Shader_Handle {
+// attributes must match the [[vk::location(N)]] inputs the vertex stage declares.
+add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, num_textures: u32,
+    params_size: u32, double_sided := false) -> Shader_Handle {
 
     assert(num_textures <= MAX_MATERIAL_TEXTURES && params_size <= MAX_MATERIAL_PARAMS)
 
@@ -69,15 +105,17 @@ add_shader :: proc(r: ^Renderer, name: string, num_textures: u32, params_size: u
     frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 2,
         num_samplers = num_textures)
 
-    shader := Shader{num_textures = num_textures, params_size = params_size}
+    shader := Shader{attributes = attributes, num_textures = num_textures, params_size = params_size}
     shader.fill_pipeline = create_pipeline(r, {
         vertex_stage   = vert_stage,
         fragment_stage = frag_stage,
+        attributes     = attributes,
         double_sided   = double_sided,
     })
     shader.wireframe_pipeline = create_pipeline(r, {
         vertex_stage   = vert_stage,
         fragment_stage = frag_stage,
+        attributes     = attributes,
         double_sided   = double_sided,
         wireframe      = true,
     })
@@ -131,50 +169,41 @@ load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUS
     return stage_shader
 }
 
-make_cube :: proc() -> (vertices: [24]Vertex, indices: [36]u16) {
-    vertices = [24]Vertex{
-        // +Z (front), red
-        {position = {-0.5, -0.5,  0.5}, color = {1, 0, 0}},
-        {position = { 0.5, -0.5,  0.5}, color = {1, 0, 0}},
-        {position = { 0.5,  0.5,  0.5}, color = {1, 0, 0}},
-        {position = {-0.5,  0.5,  0.5}, color = {1, 0, 0}},
-        // -Z (back), green
-        {position = { 0.5, -0.5, -0.5}, color = {0, 1, 0}},
-        {position = {-0.5, -0.5, -0.5}, color = {0, 1, 0}},
-        {position = {-0.5,  0.5, -0.5}, color = {0, 1, 0}},
-        {position = { 0.5,  0.5, -0.5}, color = {0, 1, 0}},
-        // +X (right), blue
-        {position = { 0.5, -0.5,  0.5}, color = {0, 0, 1}},
-        {position = { 0.5, -0.5, -0.5}, color = {0, 0, 1}},
-        {position = { 0.5,  0.5, -0.5}, color = {0, 0, 1}},
-        {position = { 0.5,  0.5,  0.5}, color = {0, 0, 1}},
-        // -X (left), yellow
-        {position = {-0.5, -0.5, -0.5}, color = {1, 1, 0}},
-        {position = {-0.5, -0.5,  0.5}, color = {1, 1, 0}},
-        {position = {-0.5,  0.5,  0.5}, color = {1, 1, 0}},
-        {position = {-0.5,  0.5, -0.5}, color = {1, 1, 0}},
-        // +Y (top), magenta
-        {position = {-0.5,  0.5,  0.5}, color = {1, 0, 1}},
-        {position = { 0.5,  0.5,  0.5}, color = {1, 0, 1}},
-        {position = { 0.5,  0.5, -0.5}, color = {1, 0, 1}},
-        {position = {-0.5,  0.5, -0.5}, color = {1, 0, 1}},
-        // -Y (bottom), cyan
-        {position = {-0.5, -0.5, -0.5}, color = {0, 1, 1}},
-        {position = { 0.5, -0.5, -0.5}, color = {0, 1, 1}},
-        {position = { 0.5, -0.5,  0.5}, color = {0, 1, 1}},
-        {position = {-0.5, -0.5,  0.5}, color = {0, 1, 1}},
+// A unit cube with flat per-face colors and UVs. Each face has its own 4
+// vertices, so colors and UVs don't blend across edges.
+add_cube_mesh :: proc(r: ^Renderer) -> Mesh_Handle {
+    positions := [24][3]f32{
+        {-0.5, -0.5,  0.5}, { 0.5, -0.5,  0.5}, { 0.5,  0.5,  0.5}, {-0.5,  0.5,  0.5}, // +Z (front)
+        { 0.5, -0.5, -0.5}, {-0.5, -0.5, -0.5}, {-0.5,  0.5, -0.5}, { 0.5,  0.5, -0.5}, // -Z (back)
+        { 0.5, -0.5,  0.5}, { 0.5, -0.5, -0.5}, { 0.5,  0.5, -0.5}, { 0.5,  0.5,  0.5}, // +X (right)
+        {-0.5, -0.5, -0.5}, {-0.5, -0.5,  0.5}, {-0.5,  0.5,  0.5}, {-0.5,  0.5, -0.5}, // -X (left)
+        {-0.5,  0.5,  0.5}, { 0.5,  0.5,  0.5}, { 0.5,  0.5, -0.5}, {-0.5,  0.5, -0.5}, // +Y (top)
+        {-0.5, -0.5, -0.5}, { 0.5, -0.5, -0.5}, { 0.5, -0.5,  0.5}, {-0.5, -0.5,  0.5}, // -Y (bottom)
     }
-
+    // One color per face, in the same face order as positions
+    face_colors := [6][4]f32{
+        {1, 0, 0, 1}, // +Z red
+        {0, 1, 0, 1}, // -Z green
+        {0, 0, 1, 1}, // +X blue
+        {1, 1, 0, 1}, // -X yellow
+        {1, 0, 1, 1}, // +Y magenta
+        {0, 1, 1, 1}, // -Y cyan
+    }
     // Each face's 4 vertices go bottom-left, bottom-right, top-right, top-left (seen from outside).
     // UV (0,0) is the TOP-left of the image, so the bottom of the face gets v = 1.
     face_uvs := [4][2]f32{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
-    for i in 0..<len(vertices) {
-        vertices[i].uv = face_uvs[i % 4]
+
+    colors: [24][4]f32
+    uvs:    [24][2]f32
+    for i in 0..<24 {
+        colors[i] = face_colors[i / 4]
+        uvs[i]    = face_uvs[i % 4]
     }
 
-    // Every face uses the same pattern as the quad: (0,1,2), (2,3,0), shifted by 4 per face
+    // Every face uses the same pattern as a quad: (0,1,2), (2,3,0), shifted by 4 per face
+    indices: [36]u32
     for face in 0..<6 {
-        base := u16(face * 4)
+        base := u32(face * 4)
         i    := face * 6
         indices[i + 0] = base + 0
         indices[i + 1] = base + 1
@@ -184,76 +213,113 @@ make_cube :: proc() -> (vertices: [24]Vertex, indices: [36]u16) {
         indices[i + 5] = base + 0
     }
 
-    return
+    return add_mesh(r, {
+        positions = positions[:],
+        colors    = colors[:],
+        uvs       = uvs[:],
+        indices   = indices[:],
+    })
 }
 
-// NOTE: This is currently tied to whatever our current Vertex layout is--we'll need to refactor
-// this eventually when we want to support any arbitrary vertex layout.
-create_mesh :: proc(device: ^sdl.GPUDevice, vertices: []Vertex, indices: []u16) -> (Mesh) {
-    assert(len(vertices) > 0 && len(indices) > 0, "create_mesh: empty mesh")
+// The bytes of one attribute's stream in data (empty if the mesh doesn't have it).
+mesh_data_stream :: proc(data: Mesh_Data, attribute: Vertex_Attribute) -> []byte {
+    switch attribute {
+    case .Position: return slice.to_bytes(data.positions)
+    case .Normal:   return slice.to_bytes(data.normals)
+    case .UV:       return slice.to_bytes(data.uvs)
+    case .Color:    return slice.to_bytes(data.colors)
+    }
+    return nil
+}
 
-    vertices_size := u32(len(vertices) * size_of(Vertex))
-    indices_size  := u32(len(indices) * size_of(u16))
+// Creates one GPU buffer per attribute stream in data, plus the index buffer,
+// and uploads them all through a single transfer buffer.
+create_mesh :: proc(device: ^sdl.GPUDevice, data: Mesh_Data) -> Mesh {
+    num_vertices := len(data.positions)
+    assert(num_vertices > 0 && len(data.indices) > 0, "create_mesh: empty mesh")
 
-    // Create vertex and index buffers
-    vertex_buffer := sdl.CreateGPUBuffer(device, {
-        usage = {.VERTEX},
-        size  = vertices_size,
-    })
-    if vertex_buffer == nil do log.panicf("Failed to create vertex buffer! %s", sdl.GetError())
- 
-    index_buffer := sdl.CreateGPUBuffer(device, {
-        usage = {.INDEX},
-        size  = indices_size,
-    })
-    if index_buffer == nil do log.panicf("Failed to create index buffer! %s", sdl.GetError())
+    mesh := Mesh{num_indices = u32(len(data.indices))}
 
-    // Create a transfer buffer
+    // Everything to upload: each vertex stream the mesh has, then the indices
+    Upload :: struct {
+        bytes:  []byte,
+        buffer: ^sdl.GPUBuffer,
+    }
+    uploads: [len(Vertex_Attribute) + 1]Upload
+    num_uploads := 0
+    total_size  := 0
+
+    for attribute in Vertex_Attribute {
+        stream := mesh_data_stream(data, attribute)
+        if len(stream) == 0 do continue
+        if len(stream) != num_vertices * int(VERTEX_ATTRIBUTE_SIZE[attribute]) {
+            log.panicf("create_mesh: %v has a different vertex count than positions", attribute)
+        }
+
+        buffer := create_buffer(device, {.VERTEX}, u32(len(stream)))
+        mesh.vertex_buffers[attribute] = buffer
+        mesh.attributes += {attribute}
+        uploads[num_uploads] = {stream, buffer}
+        num_uploads += 1
+        total_size  += len(stream)
+    }
+
+    index_bytes := slice.to_bytes(data.indices)
+    mesh.index_buffer = create_buffer(device, {.INDEX}, u32(len(index_bytes)))
+    uploads[num_uploads] = {index_bytes, mesh.index_buffer}
+    num_uploads += 1
+    total_size  += len(index_bytes)
+
+    // Create a transfer buffer big enough for everything
     transfer_buffer := sdl.CreateGPUTransferBuffer(device, {
         usage = .UPLOAD,
-        size  = vertices_size + indices_size,
+        size  = u32(total_size),
     })
     if transfer_buffer == nil do log.panicf("Failed to create transfer buffer! %s", sdl.GetError())
     defer sdl.ReleaseGPUTransferBuffer(device, transfer_buffer)
 
-    // Upload mesh data from CPU to transfer buffer
+    // Copy each stream into the transfer buffer, one after another
     mapped := sdl.MapGPUTransferBuffer(device, transfer_buffer, false)
     if mapped == nil do log.panicf("Failed to map transfer buffer! %s", sdl.GetError())
     transfer_data := cast([^]byte)mapped
 
-    mem.copy(&transfer_data[0], raw_data(vertices), int(vertices_size))
-    mem.copy(&transfer_data[vertices_size], raw_data(indices), int(indices_size))
+    offset := 0
+    for upload in uploads[:num_uploads] {
+        mem.copy(&transfer_data[offset], raw_data(upload.bytes), len(upload.bytes))
+        offset += len(upload.bytes)
+    }
 
     sdl.UnmapGPUTransferBuffer(device, transfer_buffer)
 
-    // Upload mesh data from transfer buffer to GPU
+    // Copy from the transfer buffer into each GPU buffer
     upload_command := sdl.AcquireGPUCommandBuffer(device)
     if upload_command == nil do log.panicf("Failed to acquire upload command buffer! %s", sdl.GetError())
 
     copy_pass := sdl.BeginGPUCopyPass(upload_command)
-    sdl.UploadToGPUBuffer(copy_pass,
-        {transfer_buffer = transfer_buffer, offset = 0},
-        {buffer = vertex_buffer, offset = 0, size = vertices_size},
-        false,
-    )
-    sdl.UploadToGPUBuffer(copy_pass,
-        {transfer_buffer = transfer_buffer, offset = vertices_size},
-        {buffer = index_buffer, offset = 0, size = indices_size},
-        false,
-    )
+    offset = 0
+    for upload in uploads[:num_uploads] {
+        sdl.UploadToGPUBuffer(copy_pass,
+            {transfer_buffer = transfer_buffer, offset = u32(offset)},
+            {buffer = upload.buffer, offset = 0, size = u32(len(upload.bytes))},
+            false,
+        )
+        offset += len(upload.bytes)
+    }
     sdl.EndGPUCopyPass(copy_pass)
     if !sdl.SubmitGPUCommandBuffer(upload_command) do log.panicf("Failed to submit upload! %s", sdl.GetError())
 
-    return Mesh{
-        vertex_buffer = vertex_buffer,
-        index_buffer = index_buffer,
-        num_indices = u32(len(indices)),
-    }
+    return mesh
 }
 
 destroy_mesh :: proc(device: ^sdl.GPUDevice, mesh: Mesh) {
-    sdl.ReleaseGPUBuffer(device, mesh.vertex_buffer)
+    for attribute in mesh.attributes do sdl.ReleaseGPUBuffer(device, mesh.vertex_buffers[attribute])
     sdl.ReleaseGPUBuffer(device, mesh.index_buffer)
+}
+
+create_buffer :: proc(device: ^sdl.GPUDevice, usage: sdl.GPUBufferUsageFlags, size: u32) -> ^sdl.GPUBuffer {
+    buffer := sdl.CreateGPUBuffer(device, {usage = usage, size = size})
+    if buffer == nil do log.panicf("Failed to create buffer! %s", sdl.GetError())
+    return buffer
 }
 
 upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels: [^]u8, tex_w, tex_h: i32) {

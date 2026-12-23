@@ -42,13 +42,14 @@ main :: proc() {
     // Delete this whole block (plus the spin below, Flat_Color_Params,
     // flat_color.hlsl and missing.png if unused) once we're satisfied.
     // ======================================================================
-    cube_vertices, cube_indices := make_cube()
-    cube_mesh       := add_mesh(&renderer, cube_vertices[:], cube_indices[:])
+    cube_mesh       := add_cube_mesh(&renderer)
     face_texture    := add_texture(&renderer, "../assets/textures/awesomeface.png")
     missing_texture := add_texture(&renderer, "../assets/textures/missing.png")
 
-    textured   := add_shader(&renderer, "textured", num_textures = 1, params_size = size_of(Textured_Params))
-    flat_color := add_shader(&renderer, "flat_color", num_textures = 0, params_size = size_of(Flat_Color_Params))
+    textured   := add_shader(&renderer, "textured", {.Position, .UV, .Color},
+        num_textures = 1, params_size = size_of(Textured_Params))
+    flat_color := add_shader(&renderer, "flat_color", {.Position, .UV, .Color},
+        num_textures = 0, params_size = size_of(Flat_Color_Params))
 
     face_material     := add_material(&renderer, textured, {face_texture}, Textured_Params{tint = {1, 1, 1, 1}})
     red_face_material := add_material(&renderer, textured, {face_texture}, Textured_Params{tint = {1, 0.2, 0.2, 1}})

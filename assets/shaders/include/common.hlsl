@@ -11,8 +11,15 @@
 //       fragment = Material_Params (shader-specific; each shader declares its own)
 //
 // Naming: "uniforms" are supplied by the renderer, "params" by a material.
+//
+// Vertex input locations (fixed; mirrors Vertex_Attribute in assets.odin).
+// Declare only the ones the shader reads, and list the same set in add_shader:
+//   [[vk::location(0)]] float3 position : TEXCOORD0;
+//   [[vk::location(1)]] float3 normal   : TEXCOORD1;
+//   [[vk::location(2)]] float2 uv       : TEXCOORD2;
+//   [[vk::location(3)]] float4 color    : TEXCOORD3;
 
-// Mirrors Frame_Uniforms in main.odin. Change both together.
+// Mirrors Frame_Uniforms in renderer.odin. Change both together.
 struct Frame_Uniforms {
     float4x4 view_projection;
     float3   camera_position;

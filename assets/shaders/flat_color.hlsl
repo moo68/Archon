@@ -8,9 +8,9 @@ cbuffer Material_Params : register(b1, space3) {
 };
 
 struct VertexInput {
-    [[vk::location(0)]] float3 position : TEXCOORD0;
-    [[vk::location(1)]] float3 vertex_color : TEXCOORD1;  // unused, but part of the Vertex layout
-    [[vk::location(2)]] float2 uv       : TEXCOORD2;      // unused, but part of the Vertex layout
+    [[vk::location(0)]] float3 position     : TEXCOORD0;
+    [[vk::location(2)]] float2 uv           : TEXCOORD2;  // unused (step 1 keeps the old attribute set)
+    [[vk::location(3)]] float4 vertex_color : TEXCOORD3;  // unused (step 1 keeps the old attribute set)
 };
 
 float4 vertex_main(VertexInput input) : SV_Position {
