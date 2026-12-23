@@ -49,6 +49,10 @@ MAX_MATERIAL_PARAMS   :: 128
 NEAR_PLANE :: 0.1
 FAR_PLANE  :: 100.0
 
+// Fly-camera input tuning (see update_fly_camera)
+CAMERA_MOVE_SPEED :: 5.0    // units per second
+MOUSE_SENSITIVITY :: 0.0025  // radians per pixel of mouse movement
+
 Mesh :: struct {
     vertex_buffer, index_buffer: ^sdl.GPUBuffer,
     index_count: u32,
@@ -165,9 +169,7 @@ main :: proc() {
 
     last_ticks := sdl.GetTicksNS()
 
-    fov : f32 = 60 * math.RAD_PER_DEG
-    sensitivity : f32 = 0.003
-    camera := create_camera({0, 0, 3}, fov, sensitivity)
+    camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
     mouse_captured := true
     if !sdl.SetWindowRelativeMouseMode(renderer.ctx.window, mouse_captured) {
         log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
@@ -206,13 +208,35 @@ main :: proc() {
             }
         }
 
-        update_camera(&camera, delta_time, mouse_dx, mouse_dy, sdl.GetKeyboardState(nil))
+        update_fly_camera(&camera, delta_time, mouse_dx, mouse_dy, sdl.GetKeyboardState(nil))
 
         // TEMPORARY (test scene): spin one cube
         time := f32(sdl.GetTicks()) / 1000.0
         transforms[spinning_cube].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
 
         render_frame(&renderer, camera, transforms[:], renderables[:])
+    }
+}
+
+// Input glue: turns mouse movement and WASD/Space/LCtrl into camera rotation and movement.
+update_fly_camera :: proc(cam: ^Camera, dt: f32, mouse_dx, mouse_dy: f32, keys: [^]bool) {
+    // Look: mouse deltas are already distances, so no dt here.
+    // Screen y grows downward, so moving the mouse up (negative dy) looks up.
+    rotate_camera(cam, mouse_dx * MOUSE_SENSITIVITY, -mouse_dy * MOUSE_SENSITIVITY)
+
+    // Move: held keys are a rate, so multiply by dt
+    direction: [3]f32 // right, up, forward
+    if keys[int(sdl.Scancode.D)]     do direction.x += 1
+    if keys[int(sdl.Scancode.A)]     do direction.x -= 1
+    if keys[int(sdl.Scancode.SPACE)] do direction.y += 1
+    if keys[int(sdl.Scancode.LCTRL)] do direction.y -= 1
+    if keys[int(sdl.Scancode.W)]     do direction.z += 1
+    if keys[int(sdl.Scancode.S)]     do direction.z -= 1
+
+    // Normalize so diagonals aren't faster than straight lines
+    if linalg.length2(direction) > 0 {
+        step := linalg.normalize(direction) * CAMERA_MOVE_SPEED * dt
+        move_camera(cam, step.x, step.y, step.z)
     }
 }
 

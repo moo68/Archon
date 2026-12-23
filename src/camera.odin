@@ -2,31 +2,52 @@ package main
 
 import "core:math"
 import "core:math/linalg"
-import sdl "vendor:sdl3"
 
-CAMERA_MOVE_SPEED :: 5.0                     // units per second
-CAMERA_MAX_PITCH  :: 89 * math.RAD_PER_DEG   // just short of straight up/down
-WORLD_UP          :: [3]f32{0, 1, 0}
+// The camera is state plus procedures that change it; the view matrix is
+// derived from that state. It knows nothing about input: main.odin turns
+// keys and mouse movement into calls to rotate_camera / move_camera.
+// Projection (aspect, near/far) is built by the renderer, which reads fov.
+
+CAMERA_MAX_PITCH :: 89 * math.RAD_PER_DEG   // just short of straight up/down
+WORLD_UP         :: [3]f32{0, 1, 0}
 
 Camera :: struct {
-    position:    [3]f32,
-    forward:     [3]f32, // derived from yaw/pitch; only update_camera writes it
-    yaw, pitch:  f32,    // radians. yaw = 0, pitch = 0 looks down -Z
-    fov:         f32,    // vertical field of view, radians
-    sensitivity: f32,    // radians per pixel of mouse movement
+    position:   [3]f32,
+    forward:    [3]f32, // derived from yaw/pitch; only rotate_camera / create_camera write it
+    yaw, pitch: f32,    // radians. yaw = 0, pitch = 0 looks down -Z
+    fov:        f32,    // vertical field of view, radians (a lens setting, read by the renderer)
 }
 
-create_camera :: proc(position: [3]f32, fov, sensitivity: f32) -> (cam: Camera) {
-    cam.position    = position
-    cam.yaw         = 0 // radians; 0 already faces -Z with this forward formula
-    cam.pitch       = 0
-    cam.fov         = fov
-    cam.sensitivity = sensitivity
+create_camera :: proc(position: [3]f32, fov: f32) -> (cam: Camera) {
+    cam.position = position
+    cam.fov      = fov
     update_camera_forward(&cam)
     return
 }
 
+// Turns the camera by the given angles (radians). Positive yaw turns right,
+// positive pitch looks up. Pitch is clamped so the camera can't flip over.
+rotate_camera :: proc(cam: ^Camera, yaw_delta, pitch_delta: f32) {
+    cam.yaw  += yaw_delta
+    cam.pitch = clamp(cam.pitch + pitch_delta, -CAMERA_MAX_PITCH, CAMERA_MAX_PITCH)
+    update_camera_forward(cam)
+}
+
+// Moves the camera by signed distances along its own axes: right (horizontal),
+// up (world up) and forward (where it's looking, including pitch).
+// Negative values move left / down / backward.
+move_camera :: proc(cam: ^Camera, right, up, forward: f32) {
+    right_axis := linalg.normalize(linalg.cross(cam.forward, WORLD_UP))
+    cam.position += right_axis * right + WORLD_UP * up + cam.forward * forward
+}
+
+// Computed on demand from the current camera state, so it can never be stale.
+camera_view :: proc(cam: Camera) -> matrix[4, 4]f32 {
+    return linalg.matrix4_look_at_f32(cam.position, cam.position + cam.forward, WORLD_UP)
+}
+
 // Recomputes forward from yaw/pitch. Call whenever yaw or pitch changes.
+@(private="file")
 update_camera_forward :: proc(cam: ^Camera) {
     cam.forward = {
          math.cos(cam.pitch) * math.sin(cam.yaw),
@@ -34,33 +55,3 @@ update_camera_forward :: proc(cam: ^Camera) {
         -math.cos(cam.pitch) * math.cos(cam.yaw),
     }
 }
-
-// Computed on demand from the current camera state, so it can never be stale.
-// The projection is built by the renderer, which knows the aspect ratio.
-camera_view :: proc(cam: Camera) -> matrix[4, 4]f32 {
-    return linalg.matrix4_look_at_f32(cam.position, cam.position + cam.forward, WORLD_UP)
-}
-
-update_camera :: proc(cam: ^Camera, dt: f32, mouse_dx, mouse_dy: f32, keys: [^]bool) {
-    // Look: mouse deltas are already distances, so no dt here
-    cam.yaw   += mouse_dx * cam.sensitivity
-    cam.pitch -= mouse_dy * cam.sensitivity
-    cam.pitch  = clamp(cam.pitch, -CAMERA_MAX_PITCH, CAMERA_MAX_PITCH)
-    update_camera_forward(cam) // keep forward in sync before using it to move
-
-    // Move: held keys are a rate, so multiply by dt
-    right := linalg.normalize(linalg.cross(cam.forward, WORLD_UP))
-
-    move: [3]f32
-    if keys[int(sdl.Scancode.W)]     do move += cam.forward
-    if keys[int(sdl.Scancode.S)]     do move -= cam.forward
-    if keys[int(sdl.Scancode.D)]     do move += right
-    if keys[int(sdl.Scancode.A)]     do move -= right
-    if keys[int(sdl.Scancode.SPACE)] do move += WORLD_UP
-    if keys[int(sdl.Scancode.LCTRL)] do move -= WORLD_UP
-
-    if linalg.length2(move) > 0 {
-        cam.position += linalg.normalize(move) * CAMERA_MOVE_SPEED * dt
-    }
-}
-
