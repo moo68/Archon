@@ -80,10 +80,19 @@ RenderTargets :: struct {
     width, height: u32,
 }
 
+// For now an entity is just an index into the parallel component arrays
+// (transforms[e], renderables[e]). No removal, no generations.
+Entity :: distinct u32
+
 Transform :: struct {
     position: [3]f32,
     rotation: quaternion128,
     scale:    [3]f32,
+}
+
+Renderable :: struct {
+    mesh:     MeshHandle,
+    material: MaterialHandle,
 }
 
 // Everything the renderer owns. Created by init_renderer, freed by shutdown_renderer.
@@ -114,9 +123,13 @@ main :: proc() {
     textured     := add_shader(&renderer, "triangle", num_textures = 1, params_size = size_of(TintParams))
     face_material := add_material(&renderer, textured, {face_texture}, TintParams{tint = {1, 1, 1, 1}})
 
-    transforms: [dynamic]Transform
+    // Entities: parallel component arrays. Only spawn() appends to them.
+    transforms:  [dynamic]Transform
+    renderables: [dynamic]Renderable
     defer delete(transforms)
-    append(&transforms, make_transform())
+    defer delete(renderables)
+
+    cube := spawn(&transforms, &renderables, make_transform(), {mesh = cube_mesh, material = face_material})
 
     last_ticks := sdl.GetTicksNS()
 
@@ -165,9 +178,9 @@ main :: proc() {
 
         // Spin the cube, as before
         time := f32(sdl.GetTicks()) / 1000.0
-        transforms[0].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
+        transforms[cube].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
 
-        render_frame(&renderer, camera, transforms[:], cube_mesh, face_material)
+        render_frame(&renderer, camera, transforms[:], renderables[:])
     }
 }
 
@@ -275,14 +288,24 @@ make_transform :: proc(position := [3]f32{0, 0, 0},
     return {position, rotation, scale}
 }
 
+// The only way to create an entity: appends to both arrays so they stay in sync.
+spawn :: proc(transforms: ^[dynamic]Transform, renderables: ^[dynamic]Renderable,
+    transform: Transform, renderable: Renderable) -> Entity {
+
+    append(transforms, transform)
+    append(renderables, renderable)
+    return Entity(len(transforms) - 1)
+}
+
 transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
     return linalg.matrix4_from_trs_f32(t.position, t.rotation, t.scale)
 }
 
-// Draws every transform, then presents the frame.
-// TEMPORARY: mesh and material are shared by everything until Renderables exist (build step 4).
-render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform,
-    mesh: MeshHandle, material: MaterialHandle) {
+// Draws every renderable, then presents the frame.
+// What gets drawn is driven by renderables; transforms are only looked up for them.
+// The renderer only sees component slices, never "entities".
+render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform, renderables: []Renderable) {
+    assert(len(transforms) == len(renderables), "render_frame: component arrays out of sync")
 
     command_buffer := sdl.AcquireGPUCommandBuffer(r.ctx.device)
     if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
@@ -330,10 +353,10 @@ render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform,
         sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
         sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))
 
-        for transform in transforms {
-            mat    := r.materials[material]
+        for renderable, i in renderables {
+            mat    := r.materials[renderable.material]
             shader := r.shaders[mat.shader]
-            model  := transform_matrix(transform)
+            model  := transform_matrix(transforms[i])
 
             sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe if r.wireframe else shader.fill)
 
@@ -350,7 +373,7 @@ render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform,
                 sdl.PushGPUFragmentUniformData(command_buffer, 1, &mat.params, shader.params_size)
             }
 
-            draw_mesh(render_pass, r.meshes[mesh])
+            draw_mesh(render_pass, r.meshes[renderable.mesh])
         }
 
         sdl.EndGPURenderPass(render_pass)
