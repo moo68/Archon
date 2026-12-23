@@ -75,45 +75,25 @@ main :: proc() {
     last_ticks := sdl.GetTicksNS()
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
-    mouse_captured := true
-    if !sdl.SetWindowRelativeMouseMode(renderer.window, mouse_captured) {
-        log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
-    }
+
+    input: Input
+    set_mouse_captured(&input, renderer.window, true)
 
     // Main loop
-    main_loop: for {
+    for {
         // Update delta time
         now := sdl.GetTicksNS()
         delta_time := f32(now - last_ticks) / 1e9
         last_ticks = now
         delta_time = min(delta_time, 0.1) // a long stall (debugger, window drag) shouldn't teleport the camera
 
-        // Get user input
-        event: sdl.Event
-        mouse_dx, mouse_dy: f32
-        for sdl.PollEvent(&event) {
-            #partial switch event.type {
-            case .QUIT: 
-                break main_loop
-            case .KEY_DOWN:
-                if event.key.scancode == .ESCAPE do break main_loop
-                if event.key.repeat do break
-                if event.key.scancode == .F1 do renderer.show_wireframe = !renderer.show_wireframe
-                if event.key.scancode == .TAB {
-                    mouse_captured = !mouse_captured
-                    if !sdl.SetWindowRelativeMouseMode(renderer.window, mouse_captured) {
-                        log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
-                    }
-                }
-            case .MOUSE_MOTION:
-                if mouse_captured {
-                    mouse_dx += event.motion.xrel
-                    mouse_dy += event.motion.yrel
-                }
-            }
-        }
+        // Input, then what it means (app-level key bindings)
+        poll_input(&input)
+        if input.quit_requested || key_pressed(input, .ESCAPE) do break
+        if key_pressed(input, .F1) do renderer.show_wireframe = !renderer.show_wireframe
+        if key_pressed(input, .TAB) do set_mouse_captured(&input, renderer.window, !input.mouse_captured)
 
-        update_fly_camera(&camera, delta_time, mouse_dx, mouse_dy, sdl.GetKeyboardState(nil))
+        update_fly_camera(&camera, delta_time, input)
 
         // TEMPORARY (test scene): spin one cube
         time := f32(sdl.GetTicks()) / 1000.0
@@ -124,19 +104,19 @@ main :: proc() {
 }
 
 // Input glue: turns mouse movement and WASD/Space/LCtrl into camera rotation and movement.
-update_fly_camera :: proc(cam: ^Camera, dt: f32, mouse_dx, mouse_dy: f32, keys: [^]bool) {
+update_fly_camera :: proc(cam: ^Camera, dt: f32, input: Input) {
     // Look: mouse deltas are already distances, so no dt here.
     // Screen y grows downward, so moving the mouse up (negative dy) looks up.
-    rotate_camera(cam, mouse_dx * MOUSE_SENSITIVITY, -mouse_dy * MOUSE_SENSITIVITY)
+    rotate_camera(cam, input.mouse_dx * MOUSE_SENSITIVITY, -input.mouse_dy * MOUSE_SENSITIVITY)
 
     // Move: held keys are a rate, so multiply by dt
     direction: [3]f32 // right, up, forward
-    if keys[int(sdl.Scancode.D)]     do direction.x += 1
-    if keys[int(sdl.Scancode.A)]     do direction.x -= 1
-    if keys[int(sdl.Scancode.SPACE)] do direction.y += 1
-    if keys[int(sdl.Scancode.LCTRL)] do direction.y -= 1
-    if keys[int(sdl.Scancode.W)]     do direction.z += 1
-    if keys[int(sdl.Scancode.S)]     do direction.z -= 1
+    if key_down(input, .D)     do direction.x += 1
+    if key_down(input, .A)     do direction.x -= 1
+    if key_down(input, .SPACE) do direction.y += 1
+    if key_down(input, .LCTRL) do direction.y -= 1
+    if key_down(input, .W)     do direction.z += 1
+    if key_down(input, .S)     do direction.z -= 1
 
     // Normalize so diagonals aren't faster than straight lines
     if linalg.length2(direction) > 0 {
