@@ -80,6 +80,11 @@ main :: proc() {
     gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", unlit)
     add_model_entities(&transforms, &renderables, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
     add_model_entities(&transforms, &renderables, &renderer, gltf_cube, make_transform(position = {3, 0, -1}, scale = 0.5))
+
+    // Hand-written glTF: parent/child nodes, embedded base64 buffer, an untextured
+    // green material, a primitive with no material (white), no UVs. Below the front row.
+    hierarchy_test := add_model(&renderer, "../assets/models/test/hierarchy_test.gltf", unlit)
+    add_model_entities(&transforms, &renderables, &renderer, hierarchy_test, make_transform(position = {0, -1.5, 0}))
     // ===================== END TEMPORARY TEST SCENE =======================
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
