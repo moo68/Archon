@@ -48,7 +48,7 @@ main :: proc() {
 
     textured   := add_shader(&renderer, "textured", {.Position, .UV, .Color},
         num_textures = 1, params_size = size_of(Textured_Params))
-    flat_color := add_shader(&renderer, "flat_color", {.Position, .UV, .Color},
+    flat_color := add_shader(&renderer, "flat_color", {.Position},
         num_textures = 0, params_size = size_of(Flat_Color_Params))
 
     face_material     := add_material(&renderer, textured, {face_texture}, Textured_Params{tint = {1, 1, 1, 1}})

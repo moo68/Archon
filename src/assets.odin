@@ -169,8 +169,8 @@ load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUS
     return stage_shader
 }
 
-// A unit cube with flat per-face colors and UVs. Each face has its own 4
-// vertices, so colors and UVs don't blend across edges.
+// A unit cube with per-face normals, colors and UVs. Each face has its own 4
+// vertices, so these don't blend across edges.
 add_cube_mesh :: proc(r: ^Renderer) -> Mesh_Handle {
     positions := [24][3]f32{
         {-0.5, -0.5,  0.5}, { 0.5, -0.5,  0.5}, { 0.5,  0.5,  0.5}, {-0.5,  0.5,  0.5}, // +Z (front)
@@ -189,15 +189,19 @@ add_cube_mesh :: proc(r: ^Renderer) -> Mesh_Handle {
         {1, 0, 1, 1}, // +Y magenta
         {0, 1, 1, 1}, // -Y cyan
     }
+    // One outward normal per face, in the same face order as positions
+    face_normals := [6][3]f32{{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}}
     // Each face's 4 vertices go bottom-left, bottom-right, top-right, top-left (seen from outside).
     // UV (0,0) is the TOP-left of the image, so the bottom of the face gets v = 1.
     face_uvs := [4][2]f32{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
 
-    colors: [24][4]f32
-    uvs:    [24][2]f32
+    normals: [24][3]f32
+    colors:  [24][4]f32
+    uvs:     [24][2]f32
     for i in 0..<24 {
-        colors[i] = face_colors[i / 4]
-        uvs[i]    = face_uvs[i % 4]
+        normals[i] = face_normals[i / 4]
+        colors[i]  = face_colors[i / 4]
+        uvs[i]     = face_uvs[i % 4]
     }
 
     // Every face uses the same pattern as a quad: (0,1,2), (2,3,0), shifted by 4 per face
@@ -215,6 +219,7 @@ add_cube_mesh :: proc(r: ^Renderer) -> Mesh_Handle {
 
     return add_mesh(r, {
         positions = positions[:],
+        normals   = normals[:],
         colors    = colors[:],
         uvs       = uvs[:],
         indices   = indices[:],
