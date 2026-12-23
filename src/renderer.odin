@@ -1,0 +1,299 @@
+package main
+
+// The renderer: the Renderer struct (whole-program lifetime), render targets
+// (until the next resize), pipelines, and render_frame.
+
+import "core:log"
+import "core:math"
+import sdl "vendor:sdl3"
+
+// Mirrors struct Frame_Uniforms in assets/shaders/include/common.hlsl. Change both together.
+// Pushed once per frame to slot 0 of both stages.
+Frame_Uniforms :: struct {
+    view_projection: matrix[4,4]f32,
+    camera_position: [3]f32,
+    time:            f32,            // fills out camera_position's 16-byte row
+}
+
+Pipeline_Desc :: struct {
+    vertex_stage, fragment_stage: ^sdl.GPUShader,
+    wireframe, double_sided: bool,
+}
+
+NEAR_PLANE :: 0.1
+FAR_PLANE  :: 100.0
+
+// Lifetime: until the next resize. Textures sized to the render resolution (currently the swapchain size).
+// Everything here is recreated together when that size changes.
+// Fixed-size textures (e.g. shadow maps) do NOT belong here.
+// The swapchain texture is also a render target, but SDL owns it and it
+// changes every frame, so it's acquired per frame instead of stored here.
+// Examples of future additons: MSAA, G-buffer, SSAO.
+Render_Targets :: struct {
+    depth_texture: ^sdl.GPUTexture,
+    width, height: u32,
+}
+
+// Lifetime: the whole program. Created by init_renderer, freed by shutdown_renderer.
+// One struct per lifetime: things that live shorter get their own struct
+// (Render_Targets: until the next resize; per-frame state: locals in render_frame).
+Renderer :: struct {
+    // Core: everything else is created from these
+    window:       ^sdl.Window,
+    device:       ^sdl.GPUDevice,
+    color_format: sdl.GPUTextureFormat,
+    depth_format: sdl.GPUTextureFormat,
+
+    // Built on the core
+    default_sampler: ^sdl.GPUSampler,  // used for every texture
+    show_wireframe:  bool,             // global debug toggle (F1)
+    targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
+
+    // Asset storage, indexed by handle. Nothing is ever removed.
+    // These have their own (per-content) lifetime and move out into an Assets
+    // struct together with the asset manager.
+    meshes:    [dynamic]Mesh,
+    textures:  [dynamic]^sdl.GPUTexture,
+    shaders:   [dynamic]Shader,
+    materials: [dynamic]Material,
+}
+
+init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
+    if !sdl.Init({.VIDEO}) do log.panicf("Failed to initialize SDL3! %s", sdl.GetError())
+
+    r.window = sdl.CreateWindow(window_name, 1280, 720, {.RESIZABLE, .HIGH_PIXEL_DENSITY})
+    if r.window == nil do log.panicf("Failed to create a window! %s", sdl.GetError())
+
+    r.device = sdl.CreateGPUDevice({.SPIRV}, debug_mode, nil)
+    if r.device == nil do log.panicf("Failed to create a GPU device! %s", sdl.GetError())
+
+    if !sdl.ClaimWindowForGPUDevice(r.device, r.window) {
+        log.panicf("Failed to claim a window for GPU device! %s", sdl.GetError())
+    }
+
+    if !sdl.WindowSupportsGPUSwapchainComposition(r.device, r.window, .SDR_LINEAR) {
+        log.panicf("GPU does not support an sRGB (SDR_LINEAR) swapchain!")
+    }
+    if !sdl.SetGPUSwapchainParameters(r.device, r.window, .SDR_LINEAR, .VSYNC) {
+        log.panicf("Failed to set swapchain parameters! %s", sdl.GetError())
+    }
+
+    r.color_format = sdl.GetGPUSwapchainTextureFormat(r.device, r.window)
+
+    if sdl.GPUTextureSupportsFormat(r.device, .D32_FLOAT, .D2, {.DEPTH_STENCIL_TARGET}) {
+        r.depth_format = .D32_FLOAT
+    } else if sdl.GPUTextureSupportsFormat(r.device, .D24_UNORM, .D2, {.DEPTH_STENCIL_TARGET}) {
+        r.depth_format = .D24_UNORM
+    } else {
+        r.depth_format = .D16_UNORM
+    }
+
+    r.default_sampler = sdl.CreateGPUSampler(r.device, {
+        min_filter     = .LINEAR,     // .NEAREST for pixel art
+        mag_filter     = .LINEAR,
+        mipmap_mode    = .LINEAR,
+        address_mode_u = .REPEAT,     // or .CLAMP_TO_EDGE, .MIRRORED_REPEAT
+        address_mode_v = .REPEAT,
+        address_mode_w = .REPEAT,
+    })
+    if r.default_sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
+
+    return
+}
+
+// Releases everything in reverse order of creation; the device and window go last.
+shutdown_renderer :: proc(r: ^Renderer) {
+    device := r.device
+    for shader in r.shaders {
+        sdl.ReleaseGPUGraphicsPipeline(device, shader.wireframe_pipeline)
+        sdl.ReleaseGPUGraphicsPipeline(device, shader.fill_pipeline)
+    }
+    for texture in r.textures do sdl.ReleaseGPUTexture(device, texture)
+    for mesh in r.meshes do destroy_mesh(device, mesh)
+    delete(r.materials)
+    delete(r.shaders)
+    delete(r.textures)
+    delete(r.meshes)
+    destroy_render_targets(device, r.targets)
+    sdl.ReleaseGPUSampler(device, r.default_sampler)
+
+    sdl.ReleaseWindowFromGPUDevice(device, r.window)
+    sdl.DestroyGPUDevice(device)
+    sdl.DestroyWindow(r.window)
+    sdl.Quit()
+}
+
+// Draws every renderable, then presents the frame.
+// What gets drawn is driven by renderables; transforms are only looked up for them.
+// The renderer only sees component slices, never "entities".
+render_frame :: proc(r: ^Renderer, cam: Camera, transforms: []Transform, renderables: []Renderable) {
+    assert(len(transforms) == len(renderables), "render_frame: component arrays out of sync")
+
+    command_buffer := sdl.AcquireGPUCommandBuffer(r.device)
+    if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
+
+    swapchain_texture: ^sdl.GPUTexture
+    swapchain_w, swapchain_h: u32
+    if !sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, r.window, &swapchain_texture,
+        &swapchain_w, &swapchain_h) {
+        log.panicf("Failed to acquire swapchain texture! %s", sdl.GetError())
+    }
+
+    // The swapchain texture is nil when there's nothing to draw to (e.g. the window is minimized).
+    // The command buffer must still be submitted.
+    if swapchain_texture != nil {
+        // Make sure the render targets match the swapchain size
+        ensure_render_targets(r, swapchain_w, swapchain_h)
+
+        // Start render pass
+        color_target := sdl.GPUColorTargetInfo{
+            texture     = swapchain_texture,
+            load_op     = .CLEAR,
+            clear_color = {0, 0, 0, 1},
+            store_op    = .STORE,
+        }
+        depth_target := sdl.GPUDepthStencilTargetInfo{
+            texture          = r.targets.depth_texture,
+            clear_depth      = 1.0,
+            load_op          = .CLEAR,
+            store_op         = .DONT_CARE,
+            stencil_load_op  = .DONT_CARE,
+            stencil_store_op = .DONT_CARE,
+            cycle            = true,
+        }
+        render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, &depth_target)
+
+        // Frame uniforms: pushed once, and stay in effect for every draw in this command buffer.
+        // Camera owns the view; the renderer owns the projection, since it knows the aspect ratio.
+        aspect     := f32(swapchain_w) / f32(swapchain_h)
+        projection := perspective(cam.fov, aspect, NEAR_PLANE, FAR_PLANE)
+        frame := Frame_Uniforms{
+            view_projection = projection * camera_view_matrix(cam),
+            camera_position = cam.position,
+            time            = f32(sdl.GetTicks()) / 1000.0,
+        }
+        sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
+        sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))
+
+        for renderable, i in renderables {
+            mat    := r.materials[renderable.material]
+            shader := r.shaders[mat.shader]
+            model  := transform_matrix(transforms[i])
+
+            sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe_pipeline if r.show_wireframe else shader.fill_pipeline)
+
+            if shader.num_textures > 0 {
+                bindings: [MAX_MATERIAL_TEXTURES]sdl.GPUTextureSamplerBinding
+                for i in 0..<shader.num_textures {
+                    bindings[i] = {texture = r.textures[mat.textures[i]], sampler = r.default_sampler}
+                }
+                sdl.BindGPUFragmentSamplers(render_pass, 0, &bindings[0], shader.num_textures)
+            }
+
+            sdl.PushGPUVertexUniformData(command_buffer, 1, &model, size_of(model))
+            if shader.params_size > 0 {
+                sdl.PushGPUFragmentUniformData(command_buffer, 1, &mat.params, shader.params_size)
+            }
+
+            draw_mesh(render_pass, r.meshes[renderable.mesh])
+        }
+
+        sdl.EndGPURenderPass(render_pass)
+    }
+
+    if !sdl.SubmitGPUCommandBuffer(command_buffer) do log.panicf("Failed to submit command buffer! %s", sdl.GetError())
+}
+
+perspective :: proc(fovy, aspect, near, far: f32) -> (m: matrix[4,4]f32) {
+    f := 1 / math.tan(fovy / 2)
+    m[0, 0] = f / aspect
+    m[1, 1] = f
+    m[2, 2] = far / (near - far)
+    m[2, 3] = (near * far) / (near - far)
+    m[3, 2] = -1
+    return
+}
+
+create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, width, height: u32) -> ^sdl.GPUTexture {
+    texture := sdl.CreateGPUTexture(device, {
+        type                 = .D2,
+        format               = format,
+        usage                = {.DEPTH_STENCIL_TARGET},
+        width                = width,
+        height               = height,
+        layer_count_or_depth = 1,
+        num_levels           = 1,
+    })
+    if texture == nil do log.panicf("Failed to create depth texture! %s", sdl.GetError())
+    return texture
+}
+
+create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsPipeline) {
+    color_target_description := sdl.GPUColorTargetDescription{format = r.color_format}
+
+    // Every pipeline uses the Vertex layout for now. When a second vertex
+    // format shows up, this is what moves into Pipeline_Desc.
+    vertex_buffer_description := sdl.GPUVertexBufferDescription{
+        slot       = 0,
+        pitch      = size_of(Vertex),
+        input_rate = .VERTEX,
+    }
+    vertex_attributes := [3]sdl.GPUVertexAttribute{
+        {location = 0, buffer_slot = 0, format = .FLOAT3, offset = u32(offset_of(Vertex, position))},
+        {location = 1, buffer_slot = 0, format = .FLOAT3, offset = u32(offset_of(Vertex, color))},
+        {location = 2, buffer_slot = 0, format = .FLOAT2, offset = u32(offset_of(Vertex, uv))},
+    }
+
+    pipeline := sdl.CreateGPUGraphicsPipeline(r.device, {
+        vertex_shader   = desc.vertex_stage,
+        fragment_shader = desc.fragment_stage,
+        primitive_type  = .TRIANGLELIST,
+        vertex_input_state = {
+            vertex_buffer_descriptions = &vertex_buffer_description,
+            num_vertex_buffers         = 1,
+            vertex_attributes          = &vertex_attributes[0],
+            num_vertex_attributes      = len(vertex_attributes),
+        },
+        rasterizer_state = {
+            fill_mode         = .LINE if desc.wireframe else .FILL,
+            cull_mode         = .NONE if desc.double_sided else .BACK,
+            front_face        = .COUNTER_CLOCKWISE,
+            enable_depth_clip = true,
+        },
+        depth_stencil_state = {
+            enable_depth_test  = true,
+            enable_depth_write = true,
+            compare_op         = .LESS,
+        },
+        target_info = {
+            num_color_targets         = 1,
+            color_target_descriptions = &color_target_description,
+            has_depth_stencil_target  = true,
+            depth_stencil_format      = r.depth_format,
+        },
+    })
+    if pipeline == nil do log.panicf("Failed to create graphics pipeline! %s", sdl.GetError())
+
+    return pipeline
+}
+
+draw_mesh :: proc(render_pass: ^sdl.GPURenderPass, mesh: Mesh) {
+    vertex_binding := sdl.GPUBufferBinding{buffer = mesh.vertex_buffer, offset = 0}
+    sdl.BindGPUVertexBuffers(render_pass, 0, &vertex_binding, 1)
+    sdl.BindGPUIndexBuffer(render_pass, {buffer = mesh.index_buffer, offset = 0}, ._16BIT)
+    sdl.DrawGPUIndexedPrimitives(render_pass, mesh.num_indices, 1, 0, 0, 0)
+}
+
+// Makes r.targets match the given size. Safe to call every frame: does nothing if the size hasn't changed.
+ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
+    targets := &r.targets
+    if targets.depth_texture != nil && targets.width == width && targets.height == height do return
+
+    destroy_render_targets(r.device, targets^)
+    targets.depth_texture = create_depth_texture(r.device, r.depth_format, width, height)
+    targets.width, targets.height = width, height
+}
+
+destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) {
+    if targets.depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.depth_texture)
+}
