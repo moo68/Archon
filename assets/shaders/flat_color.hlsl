@@ -2,8 +2,8 @@
 // params and no textures works without changing render_frame. Delete when done.
 #include "common.hlsl"
 
-// Mirrors FlatColorParams in main.odin
-cbuffer Material : register(b1, space3) {
+// Mirrors Flat_Color_Params in main.odin
+cbuffer Material_Params : register(b1, space3) {
     float4 color;
 };
 

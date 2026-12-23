@@ -1,12 +1,12 @@
 #include "common.hlsl"
 
-// Mirrors TintParams in main.odin
-cbuffer Material : register(b1, space3) {
+// Mirrors Textured_Params in main.odin
+cbuffer Material_Params : register(b1, space3) {
     float4 tint;
 };
 
-Texture2D my_texture : register(t0, space2);
-SamplerState texture_sample : register(s0, space2);
+Texture2D    base_texture : register(t0, space2);
+SamplerState base_sampler : register(s0, space2);
 
 struct VertexInput {
     [[vk::location(0)]] float3 position : TEXCOORD0;
@@ -29,5 +29,5 @@ VertexOutput vertex_main(VertexInput input) {
 }
 
 float4 fragment_main(VertexOutput input) : SV_Target0 {
-    return my_texture.Sample(texture_sample, input.uv) * float4(input.color, 0.5) * tint;
+    return base_texture.Sample(base_sampler, input.uv) * float4(input.color, 0.5) * tint;
 }

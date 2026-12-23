@@ -42,7 +42,7 @@ move_camera :: proc(cam: ^Camera, right, up, forward: f32) {
 }
 
 // Computed on demand from the current camera state, so it can never be stale.
-camera_view :: proc(cam: Camera) -> matrix[4, 4]f32 {
+camera_view_matrix :: proc(cam: Camera) -> matrix[4, 4]f32 {
     return linalg.matrix4_look_at_f32(cam.position, cam.position + cam.forward, WORLD_UP)
 }
 

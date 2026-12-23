@@ -14,34 +14,35 @@ Vertex :: struct {
     uv:       [2]f32,
 }
 
-// Mirrors struct FrameData in assets/shaders/include/common.hlsl. Change both together.
+// Mirrors struct Frame_Uniforms in assets/shaders/include/common.hlsl. Change both together.
 // Pushed once per frame to slot 0 of both stages.
-FrameUniforms :: struct {
+Frame_Uniforms :: struct {
     view_projection: matrix[4,4]f32,
     camera_position: [3]f32,
     time:            f32,            // fills out camera_position's 16-byte row
 }
 
-// Material params for triangle.hlsl. Mirrors its Material cbuffer.
-TintParams :: struct {
+// Material params for textured.hlsl. Mirrors its Material_Params cbuffer.
+// Convention: a shader's params struct is named <Shader_Name>_Params.
+Textured_Params :: struct {
     tint: [4]f32,
 }
 
 // TEMPORARY (build step 5 test scene): params for flat_color.hlsl. Delete with the test scene.
-FlatColorParams :: struct {
+Flat_Color_Params :: struct {
     color: [4]f32,
 }
 
-PipelineDesc :: struct {
-    vertex_shader, fragment_shader: ^sdl.GPUShader,
+Pipeline_Desc :: struct {
+    vertex_stage, fragment_stage: ^sdl.GPUShader,
     wireframe, double_sided: bool,
 }
 
 // Handles are indices into the matching asset array in Renderer.
-MeshHandle     :: distinct u32
-TextureHandle  :: distinct u32
-ShaderHandle   :: distinct u32
-MaterialHandle :: distinct u32
+Mesh_Handle     :: distinct u32
+Texture_Handle  :: distinct u32
+Shader_Handle   :: distinct u32
+Material_Handle :: distinct u32
 
 MAX_MATERIAL_TEXTURES :: 4
 MAX_MATERIAL_PARAMS   :: 128
@@ -55,36 +56,30 @@ MOUSE_SENSITIVITY :: 0.0025  // radians per pixel of mouse movement
 
 Mesh :: struct {
     vertex_buffer, index_buffer: ^sdl.GPUBuffer,
-    index_count: u32,
+    num_indices: u32,
 }
 
 // A pair of pipelines (fill + wireframe) plus what the shader expects from a material.
 Shader :: struct {
-    fill, wireframe: ^sdl.GPUGraphicsPipeline,
-    num_textures:    u32,  // fragment samplers the shader declares
-    params_size:     u32,  // byte size of its Material cbuffer (0 = none)
+    fill_pipeline, wireframe_pipeline: ^sdl.GPUGraphicsPipeline,
+    num_textures: u32,  // fragment samplers the shader declares
+    params_size:  u32,  // byte size of its Material_Params cbuffer (0 = none)
 }
 
 // "Draw with this shader, using these textures and these numbers."
 Material :: struct {
-    shader:   ShaderHandle,
-    textures: [MAX_MATERIAL_TEXTURES]TextureHandle,
-    params:   [MAX_MATERIAL_PARAMS]byte,  // raw contents of the shader's Material cbuffer
+    shader:   Shader_Handle,
+    textures: [MAX_MATERIAL_TEXTURES]Texture_Handle,
+    params:   [MAX_MATERIAL_PARAMS]byte,  // raw contents of the shader's Material_Params cbuffer
 }
 
-RenderContext :: struct {
-    window: ^sdl.Window,
-    device: ^sdl.GPUDevice,
-    color_format, depth_format: sdl.GPUTextureFormat,
-}
-
-// Textures sized to the render resolution (currently the swapchain size).
+// Lifetime: until the next resize. Textures sized to the render resolution (currently the swapchain size).
 // Everything here is recreated together when that size changes.
 // Fixed-size textures (e.g. shadow maps) do NOT belong here.
 // The swapchain texture is also a render target, but SDL owns it and it
 // changes every frame, so it's acquired per frame instead of stored here.
 // Examples of future additons: MSAA, G-buffer, SSAO.
-RenderTargets :: struct {
+Render_Targets :: struct {
     depth_texture: ^sdl.GPUTexture,
     width, height: u32,
 }
@@ -100,18 +95,28 @@ Transform :: struct {
 }
 
 Renderable :: struct {
-    mesh:     MeshHandle,
-    material: MaterialHandle,
+    mesh:     Mesh_Handle,
+    material: Material_Handle,
 }
 
-// Everything the renderer owns. Created by init_renderer, freed by shutdown_renderer.
+// Lifetime: the whole program. Created by init_renderer, freed by shutdown_renderer.
+// One struct per lifetime: things that live shorter get their own struct
+// (Render_Targets: until the next resize; per-frame state: locals in render_frame).
 Renderer :: struct {
-    ctx:       RenderContext,
-    targets:   RenderTargets,  // created lazily in the main loop, once the swapchain size is known
-    sampler:   ^sdl.GPUSampler, // one default sampler for every texture
-    wireframe: bool,            // global debug toggle (F1)
+    // Core: everything else is created from these
+    window:       ^sdl.Window,
+    device:       ^sdl.GPUDevice,
+    color_format: sdl.GPUTextureFormat,
+    depth_format: sdl.GPUTextureFormat,
+
+    // Built on the core
+    default_sampler: ^sdl.GPUSampler,  // used for every texture
+    show_wireframe:  bool,             // global debug toggle (F1)
+    targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
 
     // Asset storage, indexed by handle. Nothing is ever removed.
+    // These have their own (per-content) lifetime and move out into an Assets
+    // struct together with the asset manager.
     meshes:    [dynamic]Mesh,
     textures:  [dynamic]^sdl.GPUTexture,
     shaders:   [dynamic]Shader,
@@ -125,7 +130,7 @@ main :: proc() {
     renderer := init_renderer("Archon", debug_mode = true)
     defer shutdown_renderer(&renderer)
 
-    // Entities: parallel component arrays. Only spawn() appends to them.
+    // Entities: parallel component arrays. Only add_entity() appends to them.
     transforms:  [dynamic]Transform
     renderables: [dynamic]Renderable
     defer delete(transforms)
@@ -135,7 +140,7 @@ main :: proc() {
     // TEMPORARY TEST SCENE (build step 5). Not permanent structure!
     // Exists only to prove the asset/material/renderable system works:
     // two textures, two shaders with different params, several cubes.
-    // Delete this whole block (plus the spin below, FlatColorParams,
+    // Delete this whole block (plus the spin below, Flat_Color_Params,
     // flat_color.hlsl and missing.png if unused) once we're satisfied.
     // ======================================================================
     cube_vertices, cube_indices := make_cube()
@@ -143,27 +148,27 @@ main :: proc() {
     face_texture    := add_texture(&renderer, "../assets/textures/awesomeface.png")
     missing_texture := add_texture(&renderer, "../assets/textures/missing.png")
 
-    textured   := add_shader(&renderer, "triangle", num_textures = 1, params_size = size_of(TintParams))
-    flat_color := add_shader(&renderer, "flat_color", num_textures = 0, params_size = size_of(FlatColorParams))
+    textured   := add_shader(&renderer, "textured", num_textures = 1, params_size = size_of(Textured_Params))
+    flat_color := add_shader(&renderer, "flat_color", num_textures = 0, params_size = size_of(Flat_Color_Params))
 
-    face_material     := add_material(&renderer, textured, {face_texture}, TintParams{tint = {1, 1, 1, 1}})
-    red_face_material := add_material(&renderer, textured, {face_texture}, TintParams{tint = {1, 0.2, 0.2, 1}})
-    missing_material  := add_material(&renderer, textured, {missing_texture}, TintParams{tint = {1, 1, 1, 1}})
-    orange_material   := add_material(&renderer, flat_color, {}, FlatColorParams{color = {1, 0.5, 0, 1}})
-    cyan_material     := add_material(&renderer, flat_color, {}, FlatColorParams{color = {0, 0.8, 1, 1}})
+    face_material     := add_material(&renderer, textured, {face_texture}, Textured_Params{tint = {1, 1, 1, 1}})
+    red_face_material := add_material(&renderer, textured, {face_texture}, Textured_Params{tint = {1, 0.2, 0.2, 1}})
+    missing_material  := add_material(&renderer, textured, {missing_texture}, Textured_Params{tint = {1, 1, 1, 1}})
+    orange_material   := add_material(&renderer, flat_color, {}, Flat_Color_Params{color = {1, 0.5, 0, 1}})
+    cyan_material     := add_material(&renderer, flat_color, {}, Flat_Color_Params{color = {0, 0.8, 1, 1}})
 
     // Front row: textured shader, two textures, two tints
-    spinning_cube := spawn(&transforms, &renderables, make_transform(),
+    spinning_cube := add_entity(&transforms, &renderables, make_transform(),
         {mesh = cube_mesh, material = face_material})
-    spawn(&transforms, &renderables, make_transform(position = {-2, 0, 0}),
+    add_entity(&transforms, &renderables, make_transform(position = {-2, 0, 0}),
         {mesh = cube_mesh, material = missing_material})
-    spawn(&transforms, &renderables, make_transform(position = {2, 0, 0}),
+    add_entity(&transforms, &renderables, make_transform(position = {2, 0, 0}),
         {mesh = cube_mesh, material = red_face_material})
 
     // Back row: flat_color shader, no textures, pulsing
-    spawn(&transforms, &renderables, make_transform(position = {-1, 1, -2}),
+    add_entity(&transforms, &renderables, make_transform(position = {-1, 1, -2}),
         {mesh = cube_mesh, material = orange_material})
-    spawn(&transforms, &renderables, make_transform(position = {1, 1, -2}, scale = 0.5),
+    add_entity(&transforms, &renderables, make_transform(position = {1, 1, -2}, scale = 0.5),
         {mesh = cube_mesh, material = cyan_material})
     // ===================== END TEMPORARY TEST SCENE =======================
 
@@ -171,7 +176,7 @@ main :: proc() {
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
     mouse_captured := true
-    if !sdl.SetWindowRelativeMouseMode(renderer.ctx.window, mouse_captured) {
+    if !sdl.SetWindowRelativeMouseMode(renderer.window, mouse_captured) {
         log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
     }
 
@@ -193,10 +198,10 @@ main :: proc() {
             case .KEY_DOWN:
                 if event.key.scancode == .ESCAPE do break main_loop
                 if event.key.repeat do break
-                if event.key.scancode == .F1 do renderer.wireframe = !renderer.wireframe
+                if event.key.scancode == .F1 do renderer.show_wireframe = !renderer.show_wireframe
                 if event.key.scancode == .TAB {
                     mouse_captured = !mouse_captured
-                    if !sdl.SetWindowRelativeMouseMode(renderer.ctx.window, mouse_captured) {
+                    if !sdl.SetWindowRelativeMouseMode(renderer.window, mouse_captured) {
                         log.panicf("Failed to set relative mouse mode! %s", sdl.GetError())
                     }
                 }
@@ -241,9 +246,36 @@ update_fly_camera :: proc(cam: ^Camera, dt: f32, mouse_dx, mouse_dy: f32, keys: 
 }
 
 init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
-    r.ctx = init_renderer_context(window_name, debug_mode)
+    if !sdl.Init({.VIDEO}) do log.panicf("Failed to initialize SDL3! %s", sdl.GetError())
 
-    r.sampler = sdl.CreateGPUSampler(r.ctx.device, {
+    r.window = sdl.CreateWindow(window_name, 1280, 720, {.RESIZABLE, .HIGH_PIXEL_DENSITY})
+    if r.window == nil do log.panicf("Failed to create a window! %s", sdl.GetError())
+
+    r.device = sdl.CreateGPUDevice({.SPIRV}, debug_mode, nil)
+    if r.device == nil do log.panicf("Failed to create a GPU device! %s", sdl.GetError())
+
+    if !sdl.ClaimWindowForGPUDevice(r.device, r.window) {
+        log.panicf("Failed to claim a window for GPU device! %s", sdl.GetError())
+    }
+
+    if !sdl.WindowSupportsGPUSwapchainComposition(r.device, r.window, .SDR_LINEAR) {
+        log.panicf("GPU does not support an sRGB (SDR_LINEAR) swapchain!")
+    }
+    if !sdl.SetGPUSwapchainParameters(r.device, r.window, .SDR_LINEAR, .VSYNC) {
+        log.panicf("Failed to set swapchain parameters! %s", sdl.GetError())
+    }
+
+    r.color_format = sdl.GetGPUSwapchainTextureFormat(r.device, r.window)
+
+    if sdl.GPUTextureSupportsFormat(r.device, .D32_FLOAT, .D2, {.DEPTH_STENCIL_TARGET}) {
+        r.depth_format = .D32_FLOAT
+    } else if sdl.GPUTextureSupportsFormat(r.device, .D24_UNORM, .D2, {.DEPTH_STENCIL_TARGET}) {
+        r.depth_format = .D24_UNORM
+    } else {
+        r.depth_format = .D16_UNORM
+    }
+
+    r.default_sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
         mag_filter     = .LINEAR,
         mipmap_mode    = .LINEAR,
@@ -251,37 +283,41 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
         address_mode_v = .REPEAT,
         address_mode_w = .REPEAT,
     })
-    if r.sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
+    if r.default_sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
 
     return
 }
 
 // Releases everything in reverse order of creation; the device and window go last.
 shutdown_renderer :: proc(r: ^Renderer) {
-    device := r.ctx.device
+    device := r.device
     for shader in r.shaders {
-        sdl.ReleaseGPUGraphicsPipeline(device, shader.wireframe)
-        sdl.ReleaseGPUGraphicsPipeline(device, shader.fill)
+        sdl.ReleaseGPUGraphicsPipeline(device, shader.wireframe_pipeline)
+        sdl.ReleaseGPUGraphicsPipeline(device, shader.fill_pipeline)
     }
     for texture in r.textures do sdl.ReleaseGPUTexture(device, texture)
-    for mesh in r.meshes do release_mesh(device, mesh)
+    for mesh in r.meshes do destroy_mesh(device, mesh)
     delete(r.materials)
     delete(r.shaders)
     delete(r.textures)
     delete(r.meshes)
     destroy_render_targets(device, r.targets)
-    sdl.ReleaseGPUSampler(device, r.sampler)
-    shutdown_renderer_context(r.ctx)
+    sdl.ReleaseGPUSampler(device, r.default_sampler)
+
+    sdl.ReleaseWindowFromGPUDevice(device, r.window)
+    sdl.DestroyGPUDevice(device)
+    sdl.DestroyWindow(r.window)
+    sdl.Quit()
 }
 
-add_mesh :: proc(r: ^Renderer, vertices: []Vertex, indices: []u16) -> MeshHandle {
-    append(&r.meshes, upload_mesh(r.ctx.device, vertices, indices))
-    return MeshHandle(len(r.meshes) - 1)
+add_mesh :: proc(r: ^Renderer, vertices: []Vertex, indices: []u16) -> Mesh_Handle {
+    append(&r.meshes, create_mesh(r.device, vertices, indices))
+    return Mesh_Handle(len(r.meshes) - 1)
 }
 
-add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> TextureHandle {
-    append(&r.textures, load_texture(r.ctx.device, file_path, srgb))
-    return TextureHandle(len(r.textures) - 1)
+add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> Texture_Handle {
+    append(&r.textures, load_texture(r.device, file_path, srgb))
+    return Texture_Handle(len(r.textures) - 1)
 }
 
 // Loads build/shaders/<name>.vert.spv and <name>.frag.spv (as produced by run.sh)
@@ -289,40 +325,40 @@ add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> TextureHa
 // Every shader follows the uniform slot convention in include/common.hlsl,
 // so both stages always get 2 uniform buffers.
 add_shader :: proc(r: ^Renderer, name: string, num_textures: u32, params_size: u32,
-    double_sided := false) -> ShaderHandle {
+    double_sided := false) -> Shader_Handle {
 
     assert(num_textures <= MAX_MATERIAL_TEXTURES && params_size <= MAX_MATERIAL_PARAMS)
 
     vert_path := fmt.ctprintf("shaders/%s.vert.spv", name)
     frag_path := fmt.ctprintf("shaders/%s.frag.spv", name)
-    vert_shader := load_shader(r.ctx.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
-    frag_shader := load_shader(r.ctx.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 2,
+    vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
+    frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 2,
         num_samplers = num_textures)
 
     shader := Shader{num_textures = num_textures, params_size = params_size}
-    shader.fill = create_pipeline(r.ctx, {
-        vertex_shader   = vert_shader,
-        fragment_shader = frag_shader,
-        double_sided    = double_sided,
+    shader.fill_pipeline = create_pipeline(r, {
+        vertex_stage   = vert_stage,
+        fragment_stage = frag_stage,
+        double_sided   = double_sided,
     })
-    shader.wireframe = create_pipeline(r.ctx, {
-        vertex_shader   = vert_shader,
-        fragment_shader = frag_shader,
-        double_sided    = double_sided,
-        wireframe       = true,
+    shader.wireframe_pipeline = create_pipeline(r, {
+        vertex_stage   = vert_stage,
+        fragment_stage = frag_stage,
+        double_sided   = double_sided,
+        wireframe      = true,
     })
 
     // The pipelines have their own compiled copies, so we no longer need these
-    sdl.ReleaseGPUShader(r.ctx.device, vert_shader)
-    sdl.ReleaseGPUShader(r.ctx.device, frag_shader)
+    sdl.ReleaseGPUShader(r.device, vert_stage)
+    sdl.ReleaseGPUShader(r.device, frag_stage)
 
     append(&r.shaders, shader)
-    return ShaderHandle(len(r.shaders) - 1)
+    return Shader_Handle(len(r.shaders) - 1)
 }
 
-// params must be the Odin struct mirroring the shader's Material cbuffer
+// params must be the Odin struct mirroring the shader's Material_Params cbuffer
 // (or struct{}{} for a shader without one). Watch the 16-byte packing rules.
-add_material :: proc(r: ^Renderer, shader: ShaderHandle, textures: []TextureHandle, params: $T) -> MaterialHandle {
+add_material :: proc(r: ^Renderer, shader: Shader_Handle, textures: []Texture_Handle, params: $T) -> Material_Handle {
     #assert(size_of(T) <= MAX_MATERIAL_PARAMS)
     params := params
     s := r.shaders[shader]
@@ -333,7 +369,7 @@ add_material :: proc(r: ^Renderer, shader: ShaderHandle, textures: []TextureHand
     copy(m.textures[:], textures)
     mem.copy(&m.params, &params, size_of(T))
     append(&r.materials, m)
-    return MaterialHandle(len(r.materials) - 1)
+    return Material_Handle(len(r.materials) - 1)
 }
 
 // Always create Transforms with this: a zero-initialized Transform has zero
@@ -344,8 +380,8 @@ make_transform :: proc(position := [3]f32{0, 0, 0},
     return {position, rotation, scale}
 }
 
-// The only way to create an entity: appends to both arrays so they stay in sync.
-spawn :: proc(transforms: ^[dynamic]Transform, renderables: ^[dynamic]Renderable,
+// The only way to add an entity: appends to both arrays so they stay in sync.
+add_entity :: proc(transforms: ^[dynamic]Transform, renderables: ^[dynamic]Renderable,
     transform: Transform, renderable: Renderable) -> Entity {
 
     append(transforms, transform)
@@ -360,15 +396,15 @@ transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
 // Draws every renderable, then presents the frame.
 // What gets drawn is driven by renderables; transforms are only looked up for them.
 // The renderer only sees component slices, never "entities".
-render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform, renderables: []Renderable) {
+render_frame :: proc(r: ^Renderer, cam: Camera, transforms: []Transform, renderables: []Renderable) {
     assert(len(transforms) == len(renderables), "render_frame: component arrays out of sync")
 
-    command_buffer := sdl.AcquireGPUCommandBuffer(r.ctx.device)
+    command_buffer := sdl.AcquireGPUCommandBuffer(r.device)
     if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
 
     swapchain_texture: ^sdl.GPUTexture
     swapchain_w, swapchain_h: u32
-    if !sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, r.ctx.window, &swapchain_texture,
+    if !sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, r.window, &swapchain_texture,
         &swapchain_w, &swapchain_h) {
         log.panicf("Failed to acquire swapchain texture! %s", sdl.GetError())
     }
@@ -377,7 +413,7 @@ render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform, rend
     // The command buffer must still be submitted.
     if swapchain_texture != nil {
         // Make sure the render targets match the swapchain size
-        ensure_render_targets(&r.targets, r.ctx, swapchain_w, swapchain_h)
+        ensure_render_targets(r, swapchain_w, swapchain_h)
 
         // Start render pass
         color_target := sdl.GPUColorTargetInfo{
@@ -400,10 +436,10 @@ render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform, rend
         // Frame uniforms: pushed once, and stay in effect for every draw in this command buffer.
         // Camera owns the view; the renderer owns the projection, since it knows the aspect ratio.
         aspect     := f32(swapchain_w) / f32(swapchain_h)
-        projection := perspective(camera.fov, aspect, NEAR_PLANE, FAR_PLANE)
-        frame := FrameUniforms{
-            view_projection = projection * camera_view(camera),
-            camera_position = camera.position,
+        projection := perspective(cam.fov, aspect, NEAR_PLANE, FAR_PLANE)
+        frame := Frame_Uniforms{
+            view_projection = projection * camera_view_matrix(cam),
+            camera_position = cam.position,
             time            = f32(sdl.GetTicks()) / 1000.0,
         }
         sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
@@ -414,12 +450,12 @@ render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform, rend
             shader := r.shaders[mat.shader]
             model  := transform_matrix(transforms[i])
 
-            sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe if r.wireframe else shader.fill)
+            sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe_pipeline if r.show_wireframe else shader.fill_pipeline)
 
             if shader.num_textures > 0 {
                 bindings: [MAX_MATERIAL_TEXTURES]sdl.GPUTextureSamplerBinding
                 for i in 0..<shader.num_textures {
-                    bindings[i] = {texture = r.textures[mat.textures[i]], sampler = r.sampler}
+                    bindings[i] = {texture = r.textures[mat.textures[i]], sampler = r.default_sampler}
                 }
                 sdl.BindGPUFragmentSamplers(render_pass, 0, &bindings[0], shader.num_textures)
             }
@@ -438,7 +474,9 @@ render_frame :: proc(r: ^Renderer, camera: Camera, transforms: []Transform, rend
     if !sdl.SubmitGPUCommandBuffer(command_buffer) do log.panicf("Failed to submit command buffer! %s", sdl.GetError())
 }
 
-load_shader :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage, 
+// Loads one compiled stage (vertex or fragment). Not to be confused with Shader,
+// which is a pair of pipelines built from two stages.
+load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage, 
     entrypoint: cstring, num_uniform_buffers: u32 = 0, 
     num_samplers: u32 = 0) -> ^sdl.GPUShader {
 
@@ -447,7 +485,7 @@ load_shader :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderS
     if code == nil do log.panicf("Failed to load shader %s! %s", path, sdl.GetError())
     defer sdl.free(code)
 
-    shader := sdl.CreateGPUShader(device, {
+    stage_shader := sdl.CreateGPUShader(device, {
         code_size           = code_size,
         code                = cast([^]u8)code,
         entrypoint          = entrypoint,
@@ -456,49 +494,9 @@ load_shader :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderS
         num_uniform_buffers = num_uniform_buffers,
         num_samplers        = num_samplers,
     })
-    if shader == nil do log.panicf("Failed to create shader %s! %s", path, sdl.GetError())
+    if stage_shader == nil do log.panicf("Failed to create shader stage %s! %s", path, sdl.GetError())
 
-    return shader
-}
-
-init_renderer_context :: proc(window_name: cstring, debug_mode: bool) -> (ctx: RenderContext) {
-    if !sdl.Init({.VIDEO}) do log.panicf("Failed to initialize SDL3! %s", sdl.GetError())
-
-    ctx.window = sdl.CreateWindow(window_name, 1280, 720, {.RESIZABLE, .HIGH_PIXEL_DENSITY})
-    if ctx.window == nil do log.panicf("Failed to create a window! %s", sdl.GetError())
-
-    ctx.device = sdl.CreateGPUDevice({.SPIRV}, debug_mode, nil)
-    if ctx.device == nil do log.panicf("Failed to create a GPU device! %s", sdl.GetError())
-
-    if !sdl.ClaimWindowForGPUDevice(ctx.device, ctx.window) {
-        log.panicf("Failed to claim a window for GPU device! %s", sdl.GetError())
-    }
-
-    if !sdl.WindowSupportsGPUSwapchainComposition(ctx.device, ctx.window, .SDR_LINEAR) {
-        log.panicf("GPU does not support an sRGB (SDR_LINEAR) swapchain!")
-    }
-    if !sdl.SetGPUSwapchainParameters(ctx.device, ctx.window, .SDR_LINEAR, .VSYNC) {
-        log.panicf("Failed to set swapchain parameters! %s", sdl.GetError())
-    }
-
-    ctx.color_format = sdl.GetGPUSwapchainTextureFormat(ctx.device, ctx.window)
-
-    if sdl.GPUTextureSupportsFormat(ctx.device, .D32_FLOAT, .D2, {.DEPTH_STENCIL_TARGET}) {
-        ctx.depth_format = .D32_FLOAT
-    } else if sdl.GPUTextureSupportsFormat(ctx.device, .D24_UNORM, .D2, {.DEPTH_STENCIL_TARGET}) {
-        ctx.depth_format = .D24_UNORM
-    } else {
-        ctx.depth_format = .D16_UNORM
-    }
-
-    return
-}
-
-shutdown_renderer_context :: proc(ctx: RenderContext) {
-    sdl.ReleaseWindowFromGPUDevice(ctx.device, ctx.window)
-    sdl.DestroyGPUDevice(ctx.device)
-    sdl.DestroyWindow(ctx.window)
-    sdl.Quit()
+    return stage_shader
 }
 
 perspective :: proc(fovy, aspect, near, far: f32) -> (m: matrix[4,4]f32) {
@@ -525,11 +523,11 @@ create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureForma
     return texture
 }
 
-create_pipeline :: proc(ctx: RenderContext, desc: PipelineDesc) -> (^sdl.GPUGraphicsPipeline) {
-    color_target_description := sdl.GPUColorTargetDescription{ format = ctx.color_format}
+create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsPipeline) {
+    color_target_description := sdl.GPUColorTargetDescription{format = r.color_format}
 
     // Every pipeline uses the Vertex layout for now. When a second vertex
-    // format shows up, this is what moves into PipelineDesc.
+    // format shows up, this is what moves into Pipeline_Desc.
     vertex_buffer_description := sdl.GPUVertexBufferDescription{
         slot       = 0,
         pitch      = size_of(Vertex),
@@ -541,9 +539,9 @@ create_pipeline :: proc(ctx: RenderContext, desc: PipelineDesc) -> (^sdl.GPUGrap
         {location = 2, buffer_slot = 0, format = .FLOAT2, offset = u32(offset_of(Vertex, uv))},
     }
 
-    pipeline := sdl.CreateGPUGraphicsPipeline(ctx.device, {
-        vertex_shader   = desc.vertex_shader,
-        fragment_shader = desc.fragment_shader,
+    pipeline := sdl.CreateGPUGraphicsPipeline(r.device, {
+        vertex_shader   = desc.vertex_stage,
+        fragment_shader = desc.fragment_stage,
         primitive_type  = .TRIANGLELIST,
         vertex_input_state = {
             vertex_buffer_descriptions = &vertex_buffer_description,
@@ -566,7 +564,7 @@ create_pipeline :: proc(ctx: RenderContext, desc: PipelineDesc) -> (^sdl.GPUGrap
             num_color_targets         = 1,
             color_target_descriptions = &color_target_description,
             has_depth_stencil_target  = true,
-            depth_stencil_format      = ctx.depth_format,
+            depth_stencil_format      = r.depth_format,
         },
     })
     if pipeline == nil do log.panicf("Failed to create graphics pipeline! %s", sdl.GetError())
@@ -632,8 +630,8 @@ make_cube :: proc() -> (vertices: [24]Vertex, indices: [36]u16) {
 
 // NOTE: This is currently tied to whatever our current Vertex layout is--we'll need to refactor
 // this eventually when we want to support any arbitrary vertex layout.
-upload_mesh :: proc(device: ^sdl.GPUDevice, vertices: []Vertex, indices: []u16) -> (Mesh) {
-    assert(len(vertices) > 0 && len(indices) > 0, "upload_mesh: empty mesh")
+create_mesh :: proc(device: ^sdl.GPUDevice, vertices: []Vertex, indices: []u16) -> (Mesh) {
+    assert(len(vertices) > 0 && len(indices) > 0, "create_mesh: empty mesh")
 
     vertices_size := u32(len(vertices) * size_of(Vertex))
     indices_size  := u32(len(indices) * size_of(u16))
@@ -690,11 +688,11 @@ upload_mesh :: proc(device: ^sdl.GPUDevice, vertices: []Vertex, indices: []u16) 
     return Mesh{
         vertex_buffer = vertex_buffer,
         index_buffer = index_buffer,
-        index_count = u32(len(indices)),
+        num_indices = u32(len(indices)),
     }
 }
 
-release_mesh :: proc(device: ^sdl.GPUDevice, mesh: Mesh) {
+destroy_mesh :: proc(device: ^sdl.GPUDevice, mesh: Mesh) {
     sdl.ReleaseGPUBuffer(device, mesh.vertex_buffer)
     sdl.ReleaseGPUBuffer(device, mesh.index_buffer)
 }
@@ -703,19 +701,20 @@ draw_mesh :: proc(render_pass: ^sdl.GPURenderPass, mesh: Mesh) {
     vertex_binding := sdl.GPUBufferBinding{buffer = mesh.vertex_buffer, offset = 0}
     sdl.BindGPUVertexBuffers(render_pass, 0, &vertex_binding, 1)
     sdl.BindGPUIndexBuffer(render_pass, {buffer = mesh.index_buffer, offset = 0}, ._16BIT)
-    sdl.DrawGPUIndexedPrimitives(render_pass, mesh.index_count, 1, 0, 0, 0)
+    sdl.DrawGPUIndexedPrimitives(render_pass, mesh.num_indices, 1, 0, 0, 0)
 }
 
-// Makes the targets match the given size. Safe to call every frame: does nothing if the size hasn't changed.
-ensure_render_targets :: proc(targets: ^RenderTargets, ctx: RenderContext, width, height: u32) {
+// Makes r.targets match the given size. Safe to call every frame: does nothing if the size hasn't changed.
+ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
+    targets := &r.targets
     if targets.depth_texture != nil && targets.width == width && targets.height == height do return
 
-    destroy_render_targets(ctx.device, targets^)
-    targets.depth_texture = create_depth_texture(ctx.device, ctx.depth_format, width, height)
+    destroy_render_targets(r.device, targets^)
+    targets.depth_texture = create_depth_texture(r.device, r.depth_format, width, height)
     targets.width, targets.height = width, height
 }
 
-destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: RenderTargets) {
+destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) {
     if targets.depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.depth_texture)
 }
 
@@ -772,6 +771,6 @@ load_texture :: proc(device: ^sdl.GPUDevice, file_path: cstring, srgb := true) -
     if texture == nil do log.panicf("Failed to create texture! %s", sdl.GetError())
 
     upload_texture(device, texture, pixels, width, height)
-	return texture
+    return texture
 }
 
