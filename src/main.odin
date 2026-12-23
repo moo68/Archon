@@ -27,6 +27,11 @@ TintParams :: struct {
     tint: [4]f32,
 }
 
+// TEMPORARY (build step 5 test scene): params for flat_color.hlsl. Delete with the test scene.
+FlatColorParams :: struct {
+    color: [4]f32,
+}
+
 PipelineDesc :: struct {
     vertex_shader, fragment_shader: ^sdl.GPUShader,
     wireframe, double_sided: bool,
@@ -116,20 +121,47 @@ main :: proc() {
     renderer := init_renderer("Archon", debug_mode = true)
     defer shutdown_renderer(&renderer)
 
-    // Load assets (released by shutdown_renderer)
-    cube_vertices, cube_indices := make_cube()
-    cube_mesh := add_mesh(&renderer, cube_vertices[:], cube_indices[:])
-    face_texture := add_texture(&renderer, "../assets/textures/awesomeface.png")
-    textured     := add_shader(&renderer, "triangle", num_textures = 1, params_size = size_of(TintParams))
-    face_material := add_material(&renderer, textured, {face_texture}, TintParams{tint = {1, 1, 1, 1}})
-
     // Entities: parallel component arrays. Only spawn() appends to them.
     transforms:  [dynamic]Transform
     renderables: [dynamic]Renderable
     defer delete(transforms)
     defer delete(renderables)
 
-    cube := spawn(&transforms, &renderables, make_transform(), {mesh = cube_mesh, material = face_material})
+    // ======================================================================
+    // TEMPORARY TEST SCENE (build step 5). Not permanent structure!
+    // Exists only to prove the asset/material/renderable system works:
+    // two textures, two shaders with different params, several cubes.
+    // Delete this whole block (plus the spin below, FlatColorParams,
+    // flat_color.hlsl and missing.png if unused) once we're satisfied.
+    // ======================================================================
+    cube_vertices, cube_indices := make_cube()
+    cube_mesh       := add_mesh(&renderer, cube_vertices[:], cube_indices[:])
+    face_texture    := add_texture(&renderer, "../assets/textures/awesomeface.png")
+    missing_texture := add_texture(&renderer, "../assets/textures/missing.png")
+
+    textured   := add_shader(&renderer, "triangle", num_textures = 1, params_size = size_of(TintParams))
+    flat_color := add_shader(&renderer, "flat_color", num_textures = 0, params_size = size_of(FlatColorParams))
+
+    face_material     := add_material(&renderer, textured, {face_texture}, TintParams{tint = {1, 1, 1, 1}})
+    red_face_material := add_material(&renderer, textured, {face_texture}, TintParams{tint = {1, 0.2, 0.2, 1}})
+    missing_material  := add_material(&renderer, textured, {missing_texture}, TintParams{tint = {1, 1, 1, 1}})
+    orange_material   := add_material(&renderer, flat_color, {}, FlatColorParams{color = {1, 0.5, 0, 1}})
+    cyan_material     := add_material(&renderer, flat_color, {}, FlatColorParams{color = {0, 0.8, 1, 1}})
+
+    // Front row: textured shader, two textures, two tints
+    spinning_cube := spawn(&transforms, &renderables, make_transform(),
+        {mesh = cube_mesh, material = face_material})
+    spawn(&transforms, &renderables, make_transform(position = {-2, 0, 0}),
+        {mesh = cube_mesh, material = missing_material})
+    spawn(&transforms, &renderables, make_transform(position = {2, 0, 0}),
+        {mesh = cube_mesh, material = red_face_material})
+
+    // Back row: flat_color shader, no textures, pulsing
+    spawn(&transforms, &renderables, make_transform(position = {-1, 1, -2}),
+        {mesh = cube_mesh, material = orange_material})
+    spawn(&transforms, &renderables, make_transform(position = {1, 1, -2}, scale = 0.5),
+        {mesh = cube_mesh, material = cyan_material})
+    // ===================== END TEMPORARY TEST SCENE =======================
 
     last_ticks := sdl.GetTicksNS()
 
@@ -176,9 +208,9 @@ main :: proc() {
 
         update_camera(&camera, delta_time, mouse_dx, mouse_dy, sdl.GetKeyboardState(nil))
 
-        // Spin the cube, as before
+        // TEMPORARY (test scene): spin one cube
         time := f32(sdl.GetTicks()) / 1000.0
-        transforms[cube].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
+        transforms[spinning_cube].rotation = linalg.quaternion_angle_axis_f32(time, {1, 1, 0})
 
         render_frame(&renderer, camera, transforms[:], renderables[:])
     }
