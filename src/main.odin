@@ -29,11 +29,9 @@ main :: proc() {
     renderer := init_renderer("Archon", debug_mode = true)
     defer shutdown_renderer(&renderer)
 
-    // Entities: parallel component arrays. Only add_entity() appends to them.
-    transforms:  [dynamic]Transform
-    renderables: [dynamic]Renderable
-    defer delete(transforms)
-    defer delete(renderables)
+    // Entities and their components
+    registry: Registry
+    defer destroy_registry(&registry)
 
     // Engine shaders (permanent). unlit draws glTF models (see add_model).
     unlit := add_shader(&renderer, "unlit", {.Position, .UV},
@@ -62,29 +60,37 @@ main :: proc() {
     cyan_material     := add_material(&renderer, flat_color, {}, Flat_Color_Params{color = {0, 0.8, 1, 1}})
 
     // Front row: textured shader, two textures, two tints
-    spinning_cube := add_entity(&transforms, &renderables, make_transform(),
-        {mesh = cube_mesh, material = face_material})
-    add_entity(&transforms, &renderables, make_transform(position = {-2, 0, 0}),
-        {mesh = cube_mesh, material = missing_material})
-    add_entity(&transforms, &renderables, make_transform(position = {2, 0, 0}),
-        {mesh = cube_mesh, material = red_face_material})
+    spinning_cube := add_entity(&registry)
+    add_component(&registry.transforms, spinning_cube, make_transform())
+    add_component(&registry.renderables, spinning_cube, Renderable{mesh = cube_mesh, material = face_material})
+
+    missing_cube := add_entity(&registry)
+    add_component(&registry.transforms, missing_cube, make_transform(position = {-2, 0, 0}))
+    add_component(&registry.renderables, missing_cube, Renderable{mesh = cube_mesh, material = missing_material})
+
+    red_cube := add_entity(&registry)
+    add_component(&registry.transforms, red_cube, make_transform(position = {2, 0, 0}))
+    add_component(&registry.renderables, red_cube, Renderable{mesh = cube_mesh, material = red_face_material})
 
     // Back row: flat_color shader, no textures, pulsing
-    add_entity(&transforms, &renderables, make_transform(position = {-1, 1, -2}),
-        {mesh = cube_mesh, material = orange_material})
-    add_entity(&transforms, &renderables, make_transform(position = {1, 1, -2}, scale = 0.5),
-        {mesh = cube_mesh, material = cyan_material})
+    orange_cube := add_entity(&registry)
+    add_component(&registry.transforms, orange_cube, make_transform(position = {-1, 1, -2}))
+    add_component(&registry.renderables, orange_cube, Renderable{mesh = cube_mesh, material = orange_material})
+
+    cyan_cube := add_entity(&registry)
+    add_component(&registry.transforms, cyan_cube, make_transform(position = {1, 1, -2}, scale = 0.5))
+    add_component(&registry.renderables, cyan_cube, Renderable{mesh = cube_mesh, material = cyan_material})
 
     // glTF models, with their own materials (base color + texture), drawn by the unlit shader
     duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", unlit)
     gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", unlit)
-    add_model_entities(&transforms, &renderables, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
-    add_model_entities(&transforms, &renderables, &renderer, gltf_cube, make_transform(position = {3, 0, -1}, scale = 0.5))
+    add_model_entities(&registry, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
+    add_model_entities(&registry, &renderer, gltf_cube, make_transform(position = {3, 0, -1}, scale = 0.5))
 
     // Hand-written glTF: parent/child nodes, embedded base64 buffer, an untextured
     // green material, a primitive with no material (white), no UVs. Below the front row.
     hierarchy_test := add_model(&renderer, "../assets/models/test/hierarchy_test.gltf", unlit)
-    add_model_entities(&transforms, &renderables, &renderer, hierarchy_test, make_transform(position = {0, -1.5, 0}))
+    add_model_entities(&registry, &renderer, hierarchy_test, make_transform(position = {0, -1.5, 0}))
     // ===================== END TEMPORARY TEST SCENE =======================
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
@@ -107,9 +113,9 @@ main :: proc() {
         update_fly_camera(&camera, clock.delta_time, input)
 
         // TEMPORARY (test scene): spin one cube
-        transforms[spinning_cube].rotation = linalg.quaternion_angle_axis_f32(clock.time, {1, 1, 0})
+        get_component(&registry.transforms, spinning_cube).rotation = linalg.quaternion_angle_axis_f32(clock.time, {1, 1, 0})
 
-        render_frame(&renderer, camera, clock.time, transforms[:], renderables[:])
+        render_frame(&renderer, camera, clock.time, &registry.transforms, &registry.renderables)
     }
 }
 

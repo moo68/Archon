@@ -133,10 +133,10 @@ shutdown_renderer :: proc(r: ^Renderer) {
 }
 
 // Draws every renderable, then presents the frame.
-// What gets drawn is driven by renderables; transforms are only looked up for them.
-// The renderer only sees component slices, never "entities".
-render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, transforms: []Transform, renderables: []Renderable) {
-    assert(len(transforms) == len(renderables), "render_frame: component arrays out of sync")
+// What gets drawn is driven by the renderables set; each one's transform is
+// looked up by entity. Takes only the two component sets it needs.
+render_frame :: proc(r: ^Renderer, cam: Camera, time: f32,
+    transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
     command_buffer := sdl.AcquireGPUCommandBuffer(r.device)
     if command_buffer == nil do log.panicf("Failed to acquire command buffer! %s", sdl.GetError())
@@ -184,10 +184,14 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, transforms: []Transfo
         sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
         sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))
 
-        for renderable, i in renderables {
+        for renderable, i in renderables.components {
+            entity    := renderables.entities[i]
+            transform := get_component(transforms, entity)
+            if transform == nil do log.panicf("render_frame: entity %v has a Renderable but no Transform", entity)
+
             mat    := r.materials[renderable.material]
             shader := r.shaders[mat.shader]
-            model  := transform_matrix(transforms[i])
+            model  := transform_matrix(transform^)
 
             sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe_pipeline if r.show_wireframe else shader.fill_pipeline)
 

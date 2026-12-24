@@ -1,13 +1,25 @@
 package main
 
-// Entities and components. For now an entity is an index into parallel
-// component arrays; this becomes the ECS (sparse sets) later.
+// Entities, components and the Registry that stores them.
+//
+// An entity is just an id. Each component type lives in its own Sparse_Set,
+// so an entity can have any combination of components.
+//
+// Systems are plain procedures that take ONLY the component sets they need
+// (e.g. render_frame takes transforms and renderables), never the whole Registry.
 
 import "core:math/linalg"
 
-// For now an entity is just an index into the parallel component arrays
-// (transforms[e], renderables[e]). No removal, no generations.
+// Ids are handed out in order and never reused (no entity removal yet).
 Entity :: distinct u32
+
+// Owns every component set. The zero value is ready to use.
+// A new component type is a new field here plus a line in destroy_registry.
+Registry :: struct {
+    num_entities: u32,
+    transforms:   Sparse_Set(Transform),
+    renderables:  Sparse_Set(Renderable),
+}
 
 Transform :: struct {
     position: [3]f32,
@@ -20,33 +32,44 @@ Renderable :: struct {
     material: Material_Handle,
 }
 
+destroy_registry :: proc(registry: ^Registry) {
+    destroy_sparse_set(&registry.transforms)
+    destroy_sparse_set(&registry.renderables)
+    registry^ = {}
+}
+
+// A new entity with no components. Then add each component it should have:
+//
+//     e := add_entity(&registry)
+//     add_component(&registry.transforms,  e, make_transform(...))
+//     add_component(&registry.renderables, e, Renderable{...})
+//
+// There are deliberately no per-combination helpers.
+add_entity :: proc(registry: ^Registry) -> Entity {
+    entity := Entity(registry.num_entities)
+    registry.num_entities += 1
+    return entity
+}
+
+// Convenience wrapper: one entity per part of the model (a model has a
+// variable number of parts), each given the same Transform and its part's
+// Renderable via the calls above. Returns the first; they're consecutive.
+add_model_entities :: proc(registry: ^Registry, r: ^Renderer, model: Model_Handle, transform: Transform) -> (first: Entity) {
+    first = Entity(registry.num_entities)
+    for part in r.models[model].parts {
+        entity := add_entity(registry)
+        add_component(&registry.transforms, entity, transform)
+        add_component(&registry.renderables, entity, Renderable{mesh = part.mesh, material = part.material})
+    }
+    return first
+}
+
 // Always create Transforms with this: a zero-initialized Transform has zero
 // scale and an invalid rotation, which makes the object invisible.
 make_transform :: proc(position := [3]f32{0, 0, 0},
                        rotation := linalg.QUATERNIONF32_IDENTITY,
                        scale    := [3]f32{1, 1, 1}) -> Transform {
     return {position, rotation, scale}
-}
-
-// The only way to add an entity: appends to both arrays so they stay in sync.
-add_entity :: proc(transforms: ^[dynamic]Transform, renderables: ^[dynamic]Renderable,
-    transform: Transform, renderable: Renderable) -> Entity {
-
-    append(transforms, transform)
-    append(renderables, renderable)
-    return Entity(len(transforms) - 1)
-}
-
-// Adds one entity per part of the model, all with the same transform.
-// Returns the first one; the model's entities are consecutive.
-add_model_entities :: proc(transforms: ^[dynamic]Transform, renderables: ^[dynamic]Renderable,
-    r: ^Renderer, model: Model_Handle, transform: Transform) -> (first: Entity) {
-
-    first = Entity(len(transforms))
-    for part in r.models[model].parts {
-        add_entity(transforms, renderables, transform, {mesh = part.mesh, material = part.material})
-    }
-    return first
 }
 
 transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
