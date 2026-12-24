@@ -41,8 +41,9 @@ main :: proc() {
     // TEMPORARY TEST SCENE (build step 5). Not permanent structure!
     // Exists only to prove the asset/material/renderable system works:
     // two textures, two shaders with different params, several cubes.
-    // Delete this whole block (plus the spin below, Flat_Color_Params,
-    // flat_color.hlsl and missing.png if unused) once we're satisfied.
+    // Also loads the glTF sample models and the hand-written hierarchy test.
+    // Delete this whole block (plus Flat_Color_Params, flat_color.hlsl,
+    // models/test/hierarchy_test.gltf and missing.png if unused) once we're satisfied.
     // ======================================================================
     cube_mesh       := add_cube_mesh(&renderer)
     face_texture    := add_texture(&renderer, "../assets/textures/awesomeface.png")
@@ -60,9 +61,9 @@ main :: proc() {
     cyan_material     := add_material(&renderer, flat_color, {}, Flat_Color_Params{color = {0, 0.8, 1, 1}})
 
     // Front row: textured shader, two textures, two tints
-    spinning_cube := add_entity(&registry)
-    add_component(&registry.transforms, spinning_cube, make_transform())
-    add_component(&registry.renderables, spinning_cube, Renderable{mesh = cube_mesh, material = face_material})
+    face_cube := add_entity(&registry)
+    add_component(&registry.transforms, face_cube, make_transform())
+    add_component(&registry.renderables, face_cube, Renderable{mesh = cube_mesh, material = face_material})
 
     missing_cube := add_entity(&registry)
     add_component(&registry.transforms, missing_cube, make_transform(position = {-2, 0, 0}))
@@ -84,37 +85,14 @@ main :: proc() {
     // glTF models, with their own materials (base color + texture), drawn by the unlit shader
     duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", unlit)
     gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", unlit)
-    duck_first := add_model_entities(&registry, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
+    add_model_entities(&registry, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
     add_model_entities(&registry, &renderer, gltf_cube, make_transform(position = {3, 0, -1}, scale = 0.5))
 
     // Hand-written glTF: parent/child nodes, embedded base64 buffer, an untextured
     // green material, a primitive with no material (white), no UVs. Below the front row.
     hierarchy_test := add_model(&renderer, "../assets/models/test/hierarchy_test.gltf", unlit)
-    hierarchy_first := add_model_entities(&registry, &renderer, hierarchy_test, make_transform(position = {0, -1.5, 0}))
+    add_model_entities(&registry, &renderer, hierarchy_test, make_transform(position = {0, -1.5, 0}))
     // ===================== END TEMPORARY TEST SCENE =======================
-
-    // ######################################################################
-    // TEMPORARY: SPARSE SET TEST (sparse sets step 2). DELETE THIS BLOCK
-    // together with TEMPORARY_spin.odin and the other "sparse set test" lines.
-    // ######################################################################
-    // Mixed component combinations:
-    //   Transform + Renderable + Spin: the smiley, the red cube, the duck, both hierarchy-test parts
-    //   Transform + Spin, no Renderable: an invisible spinner (must not be drawn or crash)
-    //   Transform only:                   an invisible marker
-    // The red cube's Spin is removed after 5 seconds (tests remove_component live).
-    add_component(&registry.spins, spinning_cube, Spin{axis = {1, 1, 0}, speed = 1})
-    add_component(&registry.spins, red_cube, Spin{axis = {0, 0, 1}, speed = 3})
-    add_component(&registry.spins, duck_first, Spin{axis = {0, 1, 0}, speed = 0.5})
-    for part in 0..<len(renderer.models[hierarchy_test].parts) {
-        // Each part spins about its own origin (the model's origin, since node transforms are baked)
-        add_component(&registry.spins, hierarchy_first + Entity(part), Spin{axis = {0, 1, 0}, speed = -1})
-    }
-    invisible_spinner := add_entity(&registry)
-    add_component(&registry.transforms, invisible_spinner, make_transform(position = {0, 5, 0}))
-    add_component(&registry.spins, invisible_spinner, Spin{axis = {1, 0, 0}, speed = 2})
-    marker := add_entity(&registry)
-    add_component(&registry.transforms, marker, make_transform(position = {0, -5, 0}))
-    // ################### END TEMPORARY SPARSE SET TEST ####################
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
 
@@ -134,13 +112,6 @@ main :: proc() {
         if key_pressed(input, .TAB) do set_mouse_captured(&input, renderer.window, !input.mouse_captured)
 
         update_fly_camera(&camera, clock.delta_time, input)
-
-        // TEMPORARY (sparse set test): spin system, and the red cube's Spin removed after 5 seconds
-        update_spin(&registry.spins, &registry.transforms, clock.delta_time)
-        if clock.time > 5 && has_component(&registry.spins, red_cube) {
-            remove_component(&registry.spins, red_cube)
-            log.info("TEMPORARY (sparse set test): removed the red cube's Spin")
-        }
 
         render_frame(&renderer, camera, clock.time, &registry.transforms, &registry.renderables)
     }
