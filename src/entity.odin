@@ -19,6 +19,7 @@ Registry :: struct {
     num_entities: u32,
     transforms:   Sparse_Set(Transform),
     renderables:  Sparse_Set(Renderable),
+    spins:        Sparse_Set(Spin), // TEMPORARY (sparse set test): delete with TEMPORARY_spin.odin
 }
 
 Transform :: struct {
@@ -35,6 +36,7 @@ Renderable :: struct {
 destroy_registry :: proc(registry: ^Registry) {
     destroy_sparse_set(&registry.transforms)
     destroy_sparse_set(&registry.renderables)
+    destroy_sparse_set(&registry.spins) // TEMPORARY (sparse set test): delete with TEMPORARY_spin.odin
     registry^ = {}
 }
 
