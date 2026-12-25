@@ -9,6 +9,7 @@
 //   b0: Frame_Uniforms   (pushed once per frame by render_frame, both stages)
 //   b1: vertex = Object_Uniforms (model and normal matrices),
 //       fragment = Material_Params (shader-specific; each shader declares its own)
+//   b2: fragment = Light_Uniforms (pushed once per frame; declared in lighting.hlsl)
 //
 // Naming: "uniforms" are supplied by the renderer, "params" by a material.
 //

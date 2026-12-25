@@ -41,9 +41,12 @@ main :: proc() {
     registry: Registry
     defer destroy_registry(&registry)
 
-    // Engine shaders (permanent). lit draws glTF models (see add_model).
+    // Engine shaders (permanent). lit draws glTF models (see add_model); unlit
+    // draws things in their exact color.
     lit := add_shader(&renderer, "lit", {.Position, .Normal, .UV},
         num_textures = 1, params_size = size_of(Lit_Params))
+    unlit := add_shader(&renderer, "unlit", {.Position, .UV},
+        num_textures = 1, params_size = size_of(Unlit_Params))
 
     // ======================================================================
     // TEMPORARY TEST SCENE (build step 5). Not permanent structure!
@@ -115,6 +118,25 @@ main :: proc() {
     red_green_cube := add_entity(&registry)
     add_component(&registry.transforms, red_green_cube, make_transform(position = {-3, 0, -3}))
     add_component(&registry.renderables, red_green_cube, Renderable{mesh = cube_mesh, material = red_green})
+    // Point lights, each with a small unlit cube of the same color as a marker.
+    // The warm one orbits the duck (see the main loop); the blue one stays put
+    // between the glTF cube and the hierarchy test, too far away to reach the duck.
+    renderer.ambient_light = {0.03, 0.03, 0.03}
+
+    WARM :: [3]f32{1, 0.8, 0.5}
+    BLUE :: [3]f32{0.2, 0.4, 1}
+    warm_marker := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = {WARM.r, WARM.g, WARM.b, 1}})
+    blue_marker := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = {BLUE.r, BLUE.g, BLUE.b, 1}})
+
+    orbiting_light := add_entity(&registry)
+    add_component(&registry.transforms, orbiting_light, make_transform(scale = 0.1))
+    add_component(&registry.point_lights, orbiting_light, Point_Light{color = WARM, intensity = 2, range = 5})
+    add_component(&registry.renderables, orbiting_light, Renderable{mesh = cube_mesh, material = warm_marker})
+
+    blue_light := add_entity(&registry)
+    add_component(&registry.transforms, blue_light, make_transform(position = {1.5, -1, 0.3}, scale = 0.1))
+    add_component(&registry.point_lights, blue_light, Point_Light{color = BLUE, intensity = 2, range = 3})
+    add_component(&registry.renderables, blue_light, Renderable{mesh = cube_mesh, material = blue_marker})
     // ===================== END TEMPORARY TEST SCENE =======================
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
@@ -136,7 +158,12 @@ main :: proc() {
 
         update_fly_camera(&camera, clock.delta_time, input)
 
-        render_frame(&renderer, camera, clock.time, &registry.transforms, &registry.renderables)
+        // TEMPORARY (test scene): orbit the warm light around the duck
+        get_component(&registry.transforms, orbiting_light).position =
+            {-3 + 1.5 * math.cos(clock.time), 1, -1 + 1.5 * math.sin(clock.time)}
+
+        lights := make_light_uniforms(renderer.ambient_light, &registry.transforms, &registry.point_lights)
+        render_frame(&renderer, camera, clock.time, lights, &registry.transforms, &registry.renderables)
     }
 }
 

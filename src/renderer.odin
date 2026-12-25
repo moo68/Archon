@@ -58,6 +58,9 @@ Renderer :: struct {
     show_wireframe:  bool,             // global debug toggle (F1)
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
 
+    // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
+    ambient_light: [3]f32, // light that reaches every surface equally, even in shadow
+
     // Asset storage, indexed by handle. Nothing is ever removed.
     // These have their own (per-content) lifetime and move out into an Assets
     // struct together with the asset manager.
@@ -141,8 +144,9 @@ shutdown_renderer :: proc(r: ^Renderer) {
 
 // Draws every renderable, then presents the frame.
 // What gets drawn is driven by the renderables set; each one's transform is
-// looked up by entity. Takes only the two component sets it needs.
-render_frame :: proc(r: ^Renderer, cam: Camera, time: f32,
+// looked up by entity. Takes only the two component sets it needs; lights
+// arrive already gathered (see make_light_uniforms).
+render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniforms,
     transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
     command_buffer := sdl.AcquireGPUCommandBuffer(r.device)
@@ -190,6 +194,9 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32,
         }
         sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
         sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))
+
+        lights := lights // parameters aren't addressable
+        sdl.PushGPUFragmentUniformData(command_buffer, 2, &lights, size_of(lights))
 
         for renderable, i in renderables.components {
             entity    := renderables.entities[i]

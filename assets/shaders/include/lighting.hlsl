@@ -4,6 +4,23 @@
 //   color = base_color * (ambient + diffuse from each light)
 //         + specular * highlight from each light
 
+// Mirrors GPU_Light in lights.odin. Change both together.
+struct GPU_Light {
+    float3 position;
+    float  range;    // light fades to exactly zero here
+    float3 color;    // color * intensity
+    float  _padding;
+};
+
+static const uint MAX_LIGHTS = 64; // same as in lights.odin
+
+// Mirrors Light_Uniforms in lights.odin. Change both together.
+cbuffer Light_Uniforms : register(b2, space3) {
+    float3    ambient_light;
+    uint      num_lights;
+    GPU_Light lights[MAX_LIGHTS];
+};
+
 struct Surface {
     float3 position;   // world space
     float3 normal;     // world space, normalized
@@ -27,17 +44,24 @@ float3 shade_light(Surface surface, float3 to_camera, float3 to_light, float3 li
     return light_color * n_dot_l * (surface.base_color + surface.specular * highlight);
 }
 
+// How much of a light's color arrives from this far away: inverse-square, faded
+// so it reaches exactly zero at range (a plain inverse square never does).
+float light_falloff(float distance, float range) {
+    float ratio = distance / range;
+    float fade  = saturate(1.0 - ratio * ratio * ratio * ratio);
+    return fade * fade / max(distance * distance, 0.01); // max: no infinite brightness up close
+}
+
 // All the light leaving the surface toward the camera.
 float3 shade_surface(Surface surface) {
     float3 to_camera = normalize(frame_fs.camera_position - surface.position);
 
-    // TEMPORARY (v0.2.0 step 1): one hardcoded light and ambient value.
-    // Replaced by Light_Uniforms in step 2.
-    float3 ambient_light = float3(0.05, 0.05, 0.05);
-    float3 to_light      = normalize(float3(0.5, 1.0, 0.8));
-    float3 light_color   = float3(1.0, 1.0, 1.0);
-
     float3 color = surface.base_color * ambient_light;
-    color += shade_light(surface, to_camera, to_light, light_color);
+    for (uint i = 0; i < num_lights; i++) {
+        float3 offset   = lights[i].position - surface.position;
+        float  distance = max(length(offset), 0.0001); // never divide by zero
+        float3 arriving = lights[i].color * light_falloff(distance, lights[i].range);
+        color += shade_light(surface, to_camera, offset / distance, arriving);
+    }
     return color;
 }

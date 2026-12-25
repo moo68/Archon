@@ -19,6 +19,7 @@ Registry :: struct {
     num_entities: u32,
     transforms:   Sparse_Set(Transform),
     renderables:  Sparse_Set(Renderable),
+    point_lights: Sparse_Set(Point_Light),
 }
 
 Transform :: struct {
@@ -35,6 +36,7 @@ Renderable :: struct {
 destroy_registry :: proc(registry: ^Registry) {
     destroy_sparse_set(&registry.transforms)
     destroy_sparse_set(&registry.renderables)
+    destroy_sparse_set(&registry.point_lights)
     registry^ = {}
 }
 

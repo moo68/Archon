@@ -116,7 +116,7 @@ Model :: struct {
 // Loads build/shaders/<name>.vert.spv and <name>.frag.spv (as produced by run.sh)
 // and creates fill + wireframe pipelines from them.
 // Every shader follows the uniform slot convention in include/common.hlsl,
-// so both stages always get 2 uniform buffers.
+// so every vertex stage gets 2 uniform buffers and every fragment stage gets 3.
 // attributes must match the [[vk::location(N)]] inputs the vertex stage declares.
 add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, num_textures: u32,
     params_size: u32, double_sided := false) -> Shader_Handle {
@@ -126,7 +126,7 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
     vert_path := fmt.ctprintf("shaders/%s.vert.spv", name)
     frag_path := fmt.ctprintf("shaders/%s.frag.spv", name)
     vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
-    frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 2,
+    frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 3,
         num_samplers = num_textures)
 
     shader := Shader{attributes = attributes, num_textures = num_textures, params_size = params_size}
