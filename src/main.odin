@@ -18,6 +18,14 @@ Flat_Color_Params :: struct {
     color: [4]f32,
 }
 
+// ALSO TEMPORARY--can be deleted with the rest of the test scene eventually.
+Stripes_Params :: struct {
+    color_a:      [4]f32,
+    color_b:      [4]f32,
+    stripe_count: f32,
+    _padding:     [3]f32,
+}
+
 // Fly-camera input tuning (see update_fly_camera)
 CAMERA_MOVE_SPEED :: 5.0    // units per second
 MOUSE_SENSITIVITY :: 0.0025  // radians per pixel of mouse movement
@@ -53,12 +61,18 @@ main :: proc() {
         num_textures = 1, params_size = size_of(Textured_Params))
     flat_color := add_shader(&renderer, "flat_color", {.Position},
         num_textures = 0, params_size = size_of(Flat_Color_Params))
+    stripes    := add_shader(&renderer, "stripes", {.Position, .UV}, 
+        num_textures = 1, params_size = size_of(Stripes_Params))
 
     face_material     := add_material(&renderer, textured, {face_texture}, Textured_Params{tint = {1, 1, 1, 1}})
     red_face_material := add_material(&renderer, textured, {face_texture}, Textured_Params{tint = {1, 0.2, 0.2, 1}})
     missing_material  := add_material(&renderer, textured, {missing_texture}, Textured_Params{tint = {1, 1, 1, 1}})
     orange_material   := add_material(&renderer, flat_color, {}, Flat_Color_Params{color = {1, 0.5, 0, 1}})
     cyan_material     := add_material(&renderer, flat_color, {}, Flat_Color_Params{color = {0, 0.8, 1, 1}})
+    red_blue          := add_material(&renderer, stripes, {face_texture}, 
+                                      Stripes_Params{color_a = {1, 0, 0, 0.5}, color_b = {0, 0, 1, 0.5}, stripe_count = 8})
+    red_green         := add_material(&renderer, stripes, {face_texture}, 
+                                      Stripes_Params{color_a = {1, 0, 0, 0.5}, color_b = {0, 1, 0, 0.5}, stripe_count = 4})
 
     // Front row: textured shader, two textures, two tints
     face_cube := add_entity(&registry)
@@ -92,6 +106,15 @@ main :: proc() {
     // green material, a primitive with no material (white), no UVs. Below the front row.
     hierarchy_test := add_model(&renderer, "../assets/models/test/hierarchy_test.gltf", unlit)
     add_model_entities(&registry, &renderer, hierarchy_test, make_transform(position = {0, -1.5, 0}))
+
+    // My own personal test
+    red_blue_cube := add_entity(&registry)
+    add_component(&registry.transforms, red_blue_cube, make_transform(position = {3, 0, -3}))
+    add_component(&registry.renderables, red_blue_cube, Renderable{mesh = cube_mesh, material = red_blue})
+
+    red_green_cube := add_entity(&registry)
+    add_component(&registry.transforms, red_green_cube, make_transform(position = {-3, 0, -3}))
+    add_component(&registry.renderables, red_green_cube, Renderable{mesh = cube_mesh, material = red_green})
     // ===================== END TEMPORARY TEST SCENE =======================
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
