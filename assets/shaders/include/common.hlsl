@@ -7,7 +7,7 @@
 //
 // Uniform slot convention:
 //   b0: Frame_Uniforms   (pushed once per frame by render_frame, both stages)
-//   b1: vertex = Object_Uniforms (model matrix),
+//   b1: vertex = Object_Uniforms (model and normal matrices),
 //       fragment = Material_Params (shader-specific; each shader declares its own)
 //
 // Naming: "uniforms" are supplied by the renderer, "params" by a material.
@@ -31,6 +31,8 @@ struct Frame_Uniforms {
 ConstantBuffer<Frame_Uniforms> frame_vs : register(b0, space1);
 ConstantBuffer<Frame_Uniforms> frame_fs : register(b0, space3);
 
+// Mirrors Object_Uniforms in renderer.odin. Change both together.
 cbuffer Object_Uniforms : register(b1, space1) {
     float4x4 model;
+    float4x4 normal_matrix; // for normals; only the upper 3x3 is meaningful
 };

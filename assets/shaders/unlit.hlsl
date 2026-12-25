@@ -1,6 +1,5 @@
-// Engine shader: base color times texture, no lighting. glTF models use it
-// (add_model fills Unlit_Params from each material's baseColorFactor, and
-// binds its baseColorTexture, or the white texture if it has none).
+// Engine shader: base color times texture, no lighting. For things that should
+// show their exact color, such as light markers.
 #include "common.hlsl"
 
 // Mirrors Unlit_Params in assets.odin

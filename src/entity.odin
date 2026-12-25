@@ -75,3 +75,10 @@ make_transform :: proc(position := [3]f32{0, 0, 0},
 transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
     return linalg.matrix4_from_trs_f32(t.position, t.rotation, t.scale)
 }
+
+// Transforms normals: the inverse transpose of the model matrix's 3x3 part, so
+// non-uniform scale doesn't skew them. The results aren't unit length;
+// shaders normalize. Every scale component must be nonzero.
+transform_normal_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
+    return (matrix[4,4]f32)(linalg.inverse_transpose((matrix[3,3]f32)(transform_matrix(t))))
+}

@@ -15,6 +15,13 @@ Frame_Uniforms :: struct {
     time:            f32,            // fills out camera_position's 16-byte row
 }
 
+// Mirrors cbuffer Object_Uniforms in common.hlsl. Change both together.
+// Pushed per object to slot 1 of the vertex stage.
+Object_Uniforms :: struct {
+    model:         matrix[4,4]f32,
+    normal_matrix: matrix[4,4]f32, // a 3x3 matrix stored as 4x4, so both sides agree on the packing
+}
+
 Pipeline_Desc :: struct {
     vertex_stage, fragment_stage: ^sdl.GPUShader,
     attributes:              Vertex_Attributes, // one vertex buffer slot per attribute, in enum order
@@ -191,7 +198,10 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32,
 
             mat    := r.materials[renderable.material]
             shader := r.shaders[mat.shader]
-            model  := transform_matrix(transform^)
+            object := Object_Uniforms{
+                model         = transform_matrix(transform^),
+                normal_matrix = transform_normal_matrix(transform^),
+            }
 
             sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe_pipeline if r.show_wireframe else shader.fill_pipeline)
 
@@ -203,7 +213,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32,
                 sdl.BindGPUFragmentSamplers(render_pass, 0, &bindings[0], shader.num_textures)
             }
 
-            sdl.PushGPUVertexUniformData(command_buffer, 1, &model, size_of(model))
+            sdl.PushGPUVertexUniformData(command_buffer, 1, &object, size_of(object))
             if shader.params_size > 0 {
                 sdl.PushGPUFragmentUniformData(command_buffer, 1, &mat.params, shader.params_size)
             }

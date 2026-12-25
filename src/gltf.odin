@@ -8,8 +8,9 @@ package main
 // model shares the model's one Transform. Real parent/child transforms
 // replace this later.
 //
-// Materials: only baseColorFactor and baseColorTexture are imported, drawn with
-// an unlit-compatible shader (Unlit_Params + one texture). Image files are
+// Materials: only baseColorFactor, baseColorTexture and roughnessFactor are
+// imported, drawn with a lit shader (Lit_Params + one texture). Metallic is
+// ignored, and every material gets GLTF_SPECULAR. Image files are
 // loaded relative to the .gltf; images embedded in buffers or data URIs aren't
 // supported. glTF samplers are ignored (everything uses default_sampler).
 //
@@ -21,11 +22,15 @@ import "core:math/linalg"
 import "core:path/filepath"
 import "vendor:cgltf"
 
-// shader must take Unlit_Params and one texture (e.g. unlit.hlsl).
+// Highlight color for every glTF material (its metallic-roughness model has no
+// direct equivalent). Chosen by eye.
+GLTF_SPECULAR :: [3]f32{0.2, 0.2, 0.2}
+
+// shader must take Lit_Params and one texture (e.g. lit.hlsl).
 add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_Handle {
     s := r.shaders[shader]
-    assert(s.params_size == size_of(Unlit_Params) && s.num_textures == 1,
-        "add_model: the shader must take Unlit_Params and one texture")
+    assert(s.params_size == size_of(Lit_Params) && s.num_textures == 1,
+        "add_model: the shader must take Lit_Params and one texture")
 
     options: cgltf.options
     data, result := cgltf.parse_file(options, path)
@@ -48,7 +53,8 @@ add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_H
     for &gltf_material, i in data.materials {
         materials[i] = add_gltf_material(r, data, &gltf_material, shader, path, image_textures)
     }
-    default_material := add_material(r, shader, {r.white_texture}, Unlit_Params{base_color = 1})
+    default_material := add_material(r, shader, {r.white_texture},
+        Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1})
 
     model: Model
     // Every node with a mesh, in any scene. node_transform_world walks up the
@@ -66,7 +72,7 @@ add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_H
                 log.warnf("%s: skipping a %v primitive (only triangles are supported)", path, primitive.type)
                 continue
             }
-            mesh, ok := add_gltf_primitive_mesh(r, &primitive, world)
+            mesh, ok := add_gltf_primitive_mesh(r, &primitive, world, path)
             if !ok {
                 log.warnf("%s: skipping a primitive without POSITION", path)
                 continue
@@ -86,7 +92,7 @@ add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_H
 // transform in, and uploads it. Returns ok = false if it has no positions.
 @(private="file")
 add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
-    world: matrix[4,4]f32) -> (handle: Mesh_Handle, ok: bool) {
+    world: matrix[4,4]f32, path: cstring) -> (handle: Mesh_Handle, ok: bool) {
 
     data: Mesh_Data
     defer {
@@ -120,7 +126,12 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
     }
     if len(data.positions) == 0 do return 0, false
 
-    // Unlit shaders read UVs, so a mesh without them gets all zeros
+    // Lighting needs normals, and we don't generate them
+    if len(data.normals) == 0 {
+        log.panicf("%s: a primitive has no NORMAL attribute; export the model with normals", path)
+    }
+
+    // The shader reads UVs, so a mesh without them gets all zeros
     // (which samples one texel; untextured materials use the white texture anyway).
     if len(data.uvs) == 0 do data.uvs = make([][2]f32, len(data.positions))
 
@@ -148,12 +159,14 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
 add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf.material,
     shader: Shader_Handle, gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
 
-    params := Unlit_Params{base_color = 1}
+    // glTF's default roughness is 1
+    params := Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1}
     texture := r.white_texture
 
     if gltf_material.has_pbr_metallic_roughness {
         pbr := gltf_material.pbr_metallic_roughness
         params.base_color = pbr.base_color_factor
+        params.roughness  = pbr.roughness_factor
 
         if pbr.base_color_texture.texture != nil {
             if pbr.base_color_texture.texcoord != 0 {

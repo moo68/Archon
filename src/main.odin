@@ -41,9 +41,9 @@ main :: proc() {
     registry: Registry
     defer destroy_registry(&registry)
 
-    // Engine shaders (permanent). unlit draws glTF models (see add_model).
-    unlit := add_shader(&renderer, "unlit", {.Position, .UV},
-        num_textures = 1, params_size = size_of(Unlit_Params))
+    // Engine shaders (permanent). lit draws glTF models (see add_model).
+    lit := add_shader(&renderer, "lit", {.Position, .Normal, .UV},
+        num_textures = 1, params_size = size_of(Lit_Params))
 
     // ======================================================================
     // TEMPORARY TEST SCENE (build step 5). Not permanent structure!
@@ -96,15 +96,15 @@ main :: proc() {
     add_component(&registry.transforms, cyan_cube, make_transform(position = {1, 1, -2}, scale = 0.5))
     add_component(&registry.renderables, cyan_cube, Renderable{mesh = cube_mesh, material = cyan_material})
 
-    // glTF models, with their own materials (base color + texture), drawn by the unlit shader
-    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", unlit)
-    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", unlit)
+    // glTF models, with their own materials (base color + texture), drawn by the lit shader
+    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit)
+    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", lit)
     add_model_entities(&registry, &renderer, duck_model, make_transform(position = {-3, -0.5, -1}))
     add_model_entities(&registry, &renderer, gltf_cube, make_transform(position = {3, 0, -1}, scale = 0.5))
 
     // Hand-written glTF: parent/child nodes, embedded base64 buffer, an untextured
     // green material, a primitive with no material (white), no UVs. Below the front row.
-    hierarchy_test := add_model(&renderer, "../assets/models/test/hierarchy_test.gltf", unlit)
+    hierarchy_test := add_model(&renderer, "../assets/models/test/hierarchy_test.gltf", lit)
     add_model_entities(&registry, &renderer, hierarchy_test, make_transform(position = {0, -1.5, 0}))
 
     // My own personal test

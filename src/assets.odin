@@ -90,10 +90,17 @@ add_texture :: proc(r: ^Renderer, file_path: cstring, srgb := true) -> Texture_H
     return Texture_Handle(len(r.textures) - 1)
 }
 
-// Params for unlit.hlsl, the engine shader glTF models are drawn with.
-// Mirrors its Material_Params cbuffer.
+// Params for unlit.hlsl. Mirrors its Material_Params cbuffer.
 Unlit_Params :: struct {
     base_color: [4]f32,
+}
+
+// Params for lit.hlsl, the engine shader glTF models are drawn with.
+// Mirrors its Material_Params cbuffer.
+Lit_Params :: struct {
+    base_color: [4]f32, // diffuse, and also ambient
+    specular:   [3]f32, // highlight color
+    roughness:  f32,    // highlight size: 0 = small and sharp, 1 = broad
 }
 
 // A model is a list of parts, one per mesh primitive (e.g. from a glTF file).
