@@ -7,9 +7,11 @@
 // Mirrors GPU_Light in lights.odin. Change both together.
 struct GPU_Light {
     float3 position;
-    float  range;    // light fades to exactly zero here
-    float3 color;    // color * intensity
-    float  _padding;
+    float  range;       // light fades to exactly zero here
+    float3 color;       // color * intensity
+    float  cone_scale;  // 0 for a point light
+    float3 direction;   // normalized; unused by point lights
+    float  cone_offset; // 1 for a point light
 };
 
 static const uint MAX_LIGHTS = 64; // same as in lights.odin
@@ -56,6 +58,12 @@ float light_falloff(float distance, float range) {
     return fade * fade / max(distance * distance, 0.01); // max: no infinite brightness up close
 }
 
+// 1 inside a spot light's inner angle, fading to 0 at its outer angle. Always 1 for a point light.
+float light_cone(GPU_Light light, float3 to_light) {
+    float cone = saturate(dot(-to_light, light.direction) * light.cone_scale + light.cone_offset);
+    return cone * cone; // softer edge
+}
+
 // All the light leaving the surface toward the camera.
 float3 shade_surface(Surface surface) {
     float3 to_camera = normalize(frame_fs.camera_position - surface.position);
@@ -68,8 +76,9 @@ float3 shade_surface(Surface surface) {
     for (uint i = 0; i < num_lights; i++) {
         float3 offset   = lights[i].position - surface.position;
         float  distance = max(length(offset), 0.0001); // never divide by zero
-        float3 arriving = lights[i].color * light_falloff(distance, lights[i].range);
-        color += shade_light(surface, to_camera, offset / distance, arriving);
+        float3 to_light = offset / distance;
+        float3 arriving = lights[i].color * light_falloff(distance, lights[i].range) * light_cone(lights[i], to_light);
+        color += shade_light(surface, to_camera, to_light, arriving);
     }
     return color;
 }

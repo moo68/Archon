@@ -141,6 +141,22 @@ main :: proc() {
     add_component(&registry.transforms, blue_light, make_transform(position = {1.5, -1, 0.3}, scale = 0.1))
     add_component(&registry.point_lights, blue_light, Point_Light{color = BLUE, intensity = 2, range = 3})
     add_component(&registry.renderables, blue_light, Renderable{mesh = cube_mesh, material = blue_marker})
+    // A gray floor under everything, and a pink spot light above its back left part.
+    // The spot light swings from side to side (see the main loop); its marker is
+    // stretched along the direction it points.
+    floor_material := add_material(&renderer, lit, {renderer.white_texture},
+        Lit_Params{base_color = {0.5, 0.5, 0.5, 1}, specular = 0.1, roughness = 1})
+    floor := add_entity(&registry)
+    add_component(&registry.transforms, floor, make_transform(position = {0, -2.6, -2}, scale = {10, 0.1, 9}))
+    add_component(&registry.renderables, floor, Renderable{mesh = cube_mesh, material = floor_material})
+
+    PINK :: [3]f32{1, 0.3, 0.6}
+    pink_marker := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = {PINK.r, PINK.g, PINK.b, 1}})
+    spot_light := add_entity(&registry)
+    add_component(&registry.transforms, spot_light, make_transform(position = {-1.5, 0.5, -4.5}, scale = {0.1, 0.1, 0.3}))
+    add_component(&registry.spot_lights, spot_light, Spot_Light{color = PINK, intensity = 14, range = 8,
+        inner_angle = 15 * math.RAD_PER_DEG, outer_angle = 25 * math.RAD_PER_DEG})
+    add_component(&registry.renderables, spot_light, Renderable{mesh = cube_mesh, material = pink_marker})
     // ===================== END TEMPORARY TEST SCENE =======================
 
     camera := create_camera({0, 0, 3}, fov = 60 * math.RAD_PER_DEG)
@@ -169,7 +185,13 @@ main :: proc() {
         get_component(&registry.transforms, orbiting_light).position =
             {-3 + 1.5 * math.cos(clock.time), 1, -1 + 1.5 * math.sin(clock.time)}
 
-        lights := make_light_uniforms(renderer.sun, renderer.ambient_light, &registry.transforms, &registry.point_lights)
+        // TEMPORARY (test scene): point the spot light down (-90 degrees around X), then swing it around Z
+        swing := 25 * math.RAD_PER_DEG * math.sin(clock.time)
+        get_component(&registry.transforms, spot_light).rotation =
+            linalg.quaternion_angle_axis_f32(swing, {0, 0, 1}) * linalg.quaternion_angle_axis_f32(-math.PI / 2, {1, 0, 0})
+
+        lights := make_light_uniforms(renderer.sun, renderer.ambient_light, &registry.transforms,
+            &registry.point_lights, &registry.spot_lights)
         render_frame(&renderer, camera, clock.time, lights, &registry.transforms, &registry.renderables)
     }
 }
