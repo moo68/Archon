@@ -7,3 +7,5 @@
 > 4. *(software)* A renderer written in the Odin programming language.
 >
 > <sub>**ORIGIN** from Greek *árkhōn* (ἄρχων), "ruler", from *árkhein*, "to rule, to begin"</sub>
+
+![Archon logo](assets/archon_v0_2_0.png)
