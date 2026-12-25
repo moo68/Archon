@@ -123,6 +123,10 @@ main :: proc() {
     // between the glTF cube and the hierarchy test, too far away to reach the duck.
     renderer.ambient_light = {0.03, 0.03, 0.03}
 
+    // The sun shines from above, the left and the front. F2 toggles it (see the main loop).
+    SUN_INTENSITY :: 0.6
+    renderer.sun = {direction = {0.5, -1, -0.6}, color = {1, 0.95, 0.85}, intensity = SUN_INTENSITY}
+
     WARM :: [3]f32{1, 0.8, 0.5}
     BLUE :: [3]f32{0.2, 0.4, 1}
     warm_marker := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = {WARM.r, WARM.g, WARM.b, 1}})
@@ -158,11 +162,14 @@ main :: proc() {
 
         update_fly_camera(&camera, clock.delta_time, input)
 
+        // TEMPORARY (test scene): F2 toggles the sun
+        if key_pressed(input, .F2) do renderer.sun.intensity = 0 if renderer.sun.intensity > 0 else SUN_INTENSITY
+
         // TEMPORARY (test scene): orbit the warm light around the duck
         get_component(&registry.transforms, orbiting_light).position =
             {-3 + 1.5 * math.cos(clock.time), 1, -1 + 1.5 * math.sin(clock.time)}
 
-        lights := make_light_uniforms(renderer.ambient_light, &registry.transforms, &registry.point_lights)
+        lights := make_light_uniforms(renderer.sun, renderer.ambient_light, &registry.transforms, &registry.point_lights)
         render_frame(&renderer, camera, clock.time, lights, &registry.transforms, &registry.renderables)
     }
 }

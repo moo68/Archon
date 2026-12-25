@@ -5,6 +5,7 @@ package main
 // assets/shaders/include/lighting.hlsl.
 
 import "core:log"
+import "core:math/linalg"
 
 // How many lights can exist at once. All of them are sent to the GPU every
 // frame, and every lit pixel loops over all of them.
@@ -16,6 +17,14 @@ Point_Light :: struct {
     color:     [3]f32,
     intensity: f32,    // brightness at a distance of 1 unit
     range:     f32,    // fades to exactly zero here; must be > 0
+}
+
+// The sun (or moon): parallel light from infinitely far away. Not a component,
+// since there's only ever one: set renderer.sun. Zero intensity means no sun.
+Directional_Light :: struct {
+    direction: [3]f32, // the way the light travels ({0, -1, 0} = straight down); any length
+    color:     [3]f32,
+    intensity: f32,    // brightness everywhere, since there's no falloff
 }
 
 // Mirrors struct GPU_Light in lighting.hlsl. Change both together.
@@ -31,6 +40,10 @@ GPU_Light :: struct {
 Light_Uniforms :: struct {
     ambient_light: [3]f32,
     num_lights:    u32,
+    sun_direction: [3]f32, // normalized; all zeros if there's no sun
+    _padding0:     f32,
+    sun_color:     [3]f32, // color * intensity
+    _padding1:     f32,
     lights:        [MAX_LIGHTS]GPU_Light,
 }
 
@@ -40,10 +53,16 @@ Light_Uniforms :: struct {
 
 // Gathers every light in the scene. Rebuilt from scratch each frame, so moving
 // or changing a light needs nothing else.
-make_light_uniforms :: proc(ambient_light: [3]f32, transforms: ^Sparse_Set(Transform),
-    point_lights: ^Sparse_Set(Point_Light)) -> (uniforms: Light_Uniforms) {
+make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32,
+    transforms: ^Sparse_Set(Transform), point_lights: ^Sparse_Set(Point_Light)) -> (uniforms: Light_Uniforms) {
 
     uniforms.ambient_light = ambient_light
+
+    if sun.intensity > 0 {
+        if sun.direction == {} do log.panicf("make_light_uniforms: the sun has an intensity but no direction")
+        uniforms.sun_direction = linalg.normalize(sun.direction)
+        uniforms.sun_color     = sun.color * sun.intensity
+    }
 
     if len(point_lights.components) > MAX_LIGHTS {
         log.panicf("make_light_uniforms: %d lights, but MAX_LIGHTS is %d", len(point_lights.components), MAX_LIGHTS)

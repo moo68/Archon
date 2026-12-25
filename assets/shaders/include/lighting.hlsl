@@ -18,6 +18,10 @@ static const uint MAX_LIGHTS = 64; // same as in lights.odin
 cbuffer Light_Uniforms : register(b2, space3) {
     float3    ambient_light;
     uint      num_lights;
+    float3    sun_direction; // the way the light travels; all zeros if there's no sun
+    float     _padding0;
+    float3    sun_color;     // color * intensity
+    float     _padding1;
     GPU_Light lights[MAX_LIGHTS];
 };
 
@@ -57,6 +61,10 @@ float3 shade_surface(Surface surface) {
     float3 to_camera = normalize(frame_fs.camera_position - surface.position);
 
     float3 color = surface.base_color * ambient_light;
+
+    // Without a sun, the zero direction makes shade_light return 0
+    color += shade_light(surface, to_camera, -sun_direction, sun_color);
+
     for (uint i = 0; i < num_lights; i++) {
         float3 offset   = lights[i].position - surface.position;
         float  distance = max(length(offset), 0.0001); // never divide by zero

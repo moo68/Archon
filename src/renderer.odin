@@ -59,7 +59,8 @@ Renderer :: struct {
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
 
     // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
-    ambient_light: [3]f32, // light that reaches every surface equally, even in shadow
+    sun:           Directional_Light, // zero intensity (the default) = no sun
+    ambient_light: [3]f32,            // light that reaches every surface equally, even in shadow
 
     // Asset storage, indexed by handle. Nothing is ever removed.
     // These have their own (per-content) lifetime and move out into an Assets
