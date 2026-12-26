@@ -21,6 +21,9 @@ import "../third_party/imgui/imgui_impl_sdlgpu3"
 @(private="file")
 selected_entity: Maybe(Entity)
 
+@(private="file")
+scroll_to_selected: bool // set when an entity is created, since it's added at the end of the list
+
 // The selected entity's rotation in degrees, as shown in the UI. Many angles
 // describe the same rotation, so converting from the quaternion every frame
 // would make the numbers jump while dragging. Instead the angles are kept, along
@@ -84,7 +87,7 @@ debug_ui_wants_keyboard :: proc() -> bool {
 //
 // Takes the whole Registry, the one exception to "systems only get the component
 // sets they need": an inspector really does work with all of them.
-update_debug_ui :: proc(r: ^Renderer, registry: ^Registry, input: Input) {
+update_debug_ui :: proc(r: ^Renderer, registry: ^Registry, cam: Camera, input: Input) {
     // A captured mouse still sends events; don't let them hover or click anything
     io := imgui.GetIO()
     if input.mouse_captured {
@@ -106,7 +109,7 @@ update_debug_ui :: proc(r: ^Renderer, registry: ^Registry, input: Input) {
 
         if imgui.Begin("Debug") { // false while collapsed
             if imgui.CollapsingHeader("Scene", {.DefaultOpen}) do scene_section(r, registry)
-            if imgui.CollapsingHeader("Entities", {.DefaultOpen}) do entities_section(r, registry)
+            if imgui.CollapsingHeader("Entities", {.DefaultOpen}) do entities_section(r, registry, cam)
         }
         imgui.End() // needed even if Begin returned false
     }
@@ -164,9 +167,24 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     imgui.DragFloat("Intensity", &r.sun.intensity, 0.01, 0, 100, flags = imgui.SliderFlags_AlwaysClamp)
 }
 
-// A list of every entity, then an editor for each component of the selected one.
+// New entities appear this far in front of the camera.
 @(private="file")
-entities_section :: proc(r: ^Renderer, registry: ^Registry) {
+SPAWN_DISTANCE :: 3.0
+
+// A list of every entity, then the selected one: an editor for each component it
+// has, and a button for each one it doesn't.
+//
+// Pointers from get_component go bad when that set changes, so each component is
+// looked up, edited and possibly removed before moving on to the next.
+@(private="file")
+entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
+    if imgui.Button("New entity") {
+        entity := add_entity(registry)
+        add_component(&registry.transforms, entity, make_transform(position = cam.position + cam.forward * SPAWN_DISTANCE))
+        selected_entity    = entity
+        scroll_to_selected = true
+    }
+
     if imgui.BeginChild("Entity list", {0, imgui.GetTextLineHeightWithSpacing() * 10}, {.Borders, .ResizeY}) {
         for i in 0..<registry.num_entities {
             entity := Entity(i)
@@ -174,6 +192,10 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry) {
             label := entity_label(registry, entity, buffer[:])
             if label == nil do continue
             if imgui.Selectable(label, selected_entity == entity) do selected_entity = entity
+            if scroll_to_selected && selected_entity == entity {
+                imgui.SetScrollHereY()
+                scroll_to_selected = false
+            }
         }
     }
     imgui.EndChild() // needed even if BeginChild returned false
@@ -189,22 +211,37 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry) {
     imgui.PushIDInt(i32(entity))
     defer imgui.PopID()
 
+    if imgui.Button("Delete entity") {
+        delete_entity(registry, entity)
+        selected_entity = nil
+        return
+    }
+
     if transform := get_component(&registry.transforms, entity); transform != nil {
         imgui.SeparatorText("Transform")
         imgui.PushID("Transform")
         edit_transform(transform)
+
+        // render_frame and make_light_uniforms panic if one of these has no Transform
+        needed := has_component(&registry.renderables, entity) ||
+            has_component(&registry.point_lights, entity) || has_component(&registry.spot_lights, entity)
+        if button_unless("Remove", "The other components need it" if needed else nil) {
+            remove_component(&registry.transforms, entity)
+        }
         imgui.PopID()
     }
     if renderable := get_component(&registry.renderables, entity); renderable != nil {
         imgui.SeparatorText("Renderable")
         imgui.PushID("Renderable")
         edit_renderable(r, renderable)
+        if imgui.Button("Remove") do remove_component(&registry.renderables, entity)
         imgui.PopID()
     }
     if light := get_component(&registry.point_lights, entity); light != nil {
         imgui.SeparatorText("Point_Light")
         imgui.PushID("Point_Light")
         edit_light_basics(&light.color, &light.intensity, &light.range)
+        if imgui.Button("Remove") do remove_component(&registry.point_lights, entity)
         imgui.PopID()
     }
     if light := get_component(&registry.spot_lights, entity); light != nil {
@@ -212,8 +249,77 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry) {
         imgui.PushID("Spot_Light")
         edit_light_basics(&light.color, &light.intensity, &light.range)
         edit_spot_angles(light)
+        if imgui.Button("Remove") do remove_component(&registry.spot_lights, entity)
         imgui.PopID()
     }
+
+    // Removing the last component is the same as deleting the entity
+    if !has_component(&registry.transforms, entity) {
+        selected_entity = nil
+        return
+    }
+    add_component_buttons(r, registry, entity)
+}
+
+// One button for each component the entity doesn't have. It must have a Transform.
+@(private="file")
+add_component_buttons :: proc(r: ^Renderer, registry: ^Registry, entity: Entity) {
+    imgui.SeparatorText("Add component")
+
+    if !has_component(&registry.renderables, entity) {
+        renderable, found := first_working_renderable(r)
+        if button_unless("Renderable", nil if found else "No mesh works with any material") {
+            add_component(&registry.renderables, entity, renderable)
+        }
+    }
+
+    num_lights := len(registry.point_lights.components) + len(registry.spot_lights.components)
+    no_light_reason: cstring = "MAX_LIGHTS reached" if num_lights >= MAX_LIGHTS else nil
+    if !has_component(&registry.point_lights, entity) {
+        if button_unless("Point_Light", no_light_reason) {
+            add_component(&registry.point_lights, entity, Point_Light{color = 1, intensity = 1, range = 5})
+            return // so a second light can't be added before num_lights is counted again
+        }
+    }
+    if !has_component(&registry.spot_lights, entity) {
+        if button_unless("Spot_Light", no_light_reason) {
+            add_component(&registry.spot_lights, entity, Spot_Light{color = 1, intensity = 5, range = 10,
+                inner_angle = 20 * math.RAD_PER_DEG, outer_angle = 30 * math.RAD_PER_DEG})
+        }
+    }
+}
+
+// Removes every component. The id stays used up (ids are never reused), so
+// anything still holding it just finds no components.
+@(private="file")
+delete_entity :: proc(registry: ^Registry, entity: Entity) {
+    if has_component(&registry.transforms, entity)   do remove_component(&registry.transforms, entity)
+    if has_component(&registry.renderables, entity)  do remove_component(&registry.renderables, entity)
+    if has_component(&registry.point_lights, entity) do remove_component(&registry.point_lights, entity)
+    if has_component(&registry.spot_lights, entity)  do remove_component(&registry.spot_lights, entity)
+}
+
+// What a new Renderable starts with.
+@(private="file")
+first_working_renderable :: proc(r: ^Renderer) -> (renderable: Renderable, found: bool) {
+    for _, mesh in r.meshes {
+        for _, material in r.materials {
+            renderable = {Mesh_Handle(mesh), Material_Handle(material)}
+            if missing_attributes(r, renderable.mesh, renderable.material) == {} do return renderable, true
+        }
+    }
+    return {}, false
+}
+
+// A button that's grayed out if there's a reason it can't be used, which shows
+// when hovering over it.
+@(private="file")
+button_unless :: proc(label, reason: cstring) -> (clicked: bool) {
+    imgui.BeginDisabled(reason != nil)
+    clicked = imgui.Button(label)
+    imgui.EndDisabled()
+    if reason != nil do imgui.SetItemTooltipUnformatted(reason)
+    return
 }
 
 // "7: Transform, Point_Light", written into buffer. nil if the entity has no components.

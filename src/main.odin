@@ -184,19 +184,22 @@ main :: proc() {
             update_fly_camera(&camera, clock.delta_time, input)
         }
 
-        update_debug_ui(&renderer, &registry, input)
+        update_debug_ui(&renderer, &registry, camera, input)
 
         // TEMPORARY (test scene): F2 toggles the sun
         if key_pressed(input, .F2) do renderer.sun.intensity = 0 if renderer.sun.intensity > 0 else SUN_INTENSITY
 
-        // TEMPORARY (test scene): orbit the warm light around the duck
-        get_component(&registry.transforms, orbiting_light).position =
-            {-3 + 1.5 * math.cos(clock.time), 1, -1 + 1.5 * math.sin(clock.time)}
+        // TEMPORARY (test scene): orbit the warm light around the duck, unless the debug UI deleted it
+        if transform := get_component(&registry.transforms, orbiting_light); transform != nil {
+            transform.position = {-3 + 1.5 * math.cos(clock.time), 1, -1 + 1.5 * math.sin(clock.time)}
+        }
 
         // TEMPORARY (test scene): point the spot light down (-90 degrees around X), then swing it around Z
-        swing := 25 * math.RAD_PER_DEG * math.sin(clock.time)
-        get_component(&registry.transforms, spot_light).rotation =
-            linalg.quaternion_angle_axis_f32(swing, {0, 0, 1}) * linalg.quaternion_angle_axis_f32(-math.PI / 2, {1, 0, 0})
+        if transform := get_component(&registry.transforms, spot_light); transform != nil {
+            swing := 25 * math.RAD_PER_DEG * math.sin(clock.time)
+            transform.rotation =
+                linalg.quaternion_angle_axis_f32(swing, {0, 0, 1}) * linalg.quaternion_angle_axis_f32(-math.PI / 2, {1, 0, 0})
+        }
 
         lights := make_light_uniforms(renderer.sun, renderer.ambient_light, &registry.transforms,
             &registry.point_lights, &registry.spot_lights)
