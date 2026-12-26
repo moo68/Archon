@@ -13,6 +13,8 @@ import "core:fmt"
 import "core:log"
 import "core:math"
 import "core:math/linalg"
+import "core:reflect"
+import "core:strings"
 import sdl "vendor:sdl3"
 import imgui "../third_party/imgui"
 import "../third_party/imgui/imgui_impl_sdl3"
@@ -20,6 +22,9 @@ import "../third_party/imgui/imgui_impl_sdlgpu3"
 
 @(private="file")
 selected_entity: Maybe(Entity)
+
+@(private="file")
+selected_material: Material_Handle
 
 @(private="file")
 scroll_to_selected: bool // set when an entity is created, since it's added at the end of the list
@@ -110,6 +115,7 @@ update_debug_ui :: proc(r: ^Renderer, registry: ^Registry, cam: Camera, input: I
         if imgui.Begin("Debug") { // false while collapsed
             if imgui.CollapsingHeader("Scene", {.DefaultOpen}) do scene_section(r, registry)
             if imgui.CollapsingHeader("Entities", {.DefaultOpen}) do entities_section(r, registry, cam)
+            if imgui.CollapsingHeader("Materials") do materials_section(r, registry)
         }
         imgui.End() // needed even if Begin returned false
     }
@@ -407,7 +413,61 @@ mesh_label :: proc(r: ^Renderer, mesh: Mesh_Handle, missing: Vertex_Attributes, 
 @(private="file")
 material_label :: proc(r: ^Renderer, material: Material_Handle, missing: Vertex_Attributes, buffer: []byte) -> cstring {
     for attribute in missing do return format_text(buffer, "Material %d: needs %v", material, attribute)
-    return format_text(buffer, "Material %d (shader %d)", material, r.materials[material].shader)
+    return format_text(buffer, "Material %d (%v)", material, r.materials[material].params_type)
+}
+
+// Edits the params of any material, whatever its shader: params_type says which
+// struct the bytes are, and reflection lists that struct's fields.
+@(private="file")
+materials_section :: proc(r: ^Renderer, registry: ^Registry) {
+    if int(selected_material) >= len(r.materials) {
+        ui_text("No materials are loaded")
+        return
+    }
+    imgui.PushID("Materials") // the entity editor has a "Material" dropdown too
+    defer imgui.PopID()
+
+    buffer: [128]byte
+    if imgui.BeginCombo("Material", material_label(r, selected_material, {}, buffer[:])) {
+        for _, i in r.materials {
+            material := Material_Handle(i)
+            if imgui.Selectable(material_label(r, material, {}, buffer[:]), material == selected_material) {
+                selected_material = material
+            }
+        }
+        imgui.EndCombo()
+    }
+
+    // Editing a material changes everything that uses it
+    num_users := 0
+    for renderable in registry.renderables.components {
+        if renderable.material == selected_material do num_users += 1
+    }
+    ui_text("Entities using it: %d", num_users)
+
+    imgui.PushIDInt(i32(selected_material))
+    defer imgui.PopID()
+
+    material := &r.materials[selected_material]
+    for field in reflect.struct_fields_zipped(material.params_type) {
+        if strings.has_prefix(field.name, "_") do continue // padding
+
+        label := format_text(buffer[:], "%s", field.name)
+        value := &material.params[field.offset]
+        switch field.type.id {
+        case f32:
+            // Drag speed grows with the value, so both 0.05 and 50 are easy to adjust
+            number := (^f32)(value)
+            imgui.DragFloat(label, number, max(abs(number^) * 0.01, 0.005))
+        // There's no way to tell colors from other vectors, so all of them get a color picker
+        case [3]f32:
+            imgui.ColorEdit3(label, (^[3]f32)(value), COLOR_FLAGS)
+        case [4]f32:
+            imgui.ColorEdit4(label, (^[4]f32)(value), COLOR_FLAGS)
+        case:
+            ui_text("%s: no editor for %v", field.name, field.type.id)
+        }
+    }
 }
 
 // What point and spot lights have in common. make_light_uniforms panics on a
@@ -420,7 +480,7 @@ edit_light_basics :: proc(color: ^[3]f32, intensity, range: ^f32) {
 }
 
 // make_light_uniforms panics unless 0 <= inner <= outer <= 90 degrees. The clamps
-// are in radians, since converting from degrees can round to just past a limit.
+// are in radians, since converting from degrees can round to just past a limit.renderer during Christmas break and I'm
 @(private="file")
 edit_spot_angles :: proc(light: ^Spot_Light) {
     inner := light.inner_angle * math.DEG_PER_RAD

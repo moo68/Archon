@@ -75,9 +75,10 @@ Shader :: struct {
 
 // "Draw with this shader, using these textures and these numbers."
 Material :: struct {
-    shader:   Shader_Handle,
-    textures: [MAX_MATERIAL_TEXTURES]Texture_Handle,
-    params:   [MAX_MATERIAL_PARAMS]byte,  // raw contents of the shader's Material_Params cbuffer
+    shader:      Shader_Handle,
+    textures:    [MAX_MATERIAL_TEXTURES]Texture_Handle,
+    params:      [MAX_MATERIAL_PARAMS]byte, // raw contents of the shader's Material_Params cbuffer
+    params_type: typeid,                    // the Odin struct stored in params; only the debug UI reads this
 }
 
 add_mesh :: proc(r: ^Renderer, data: Mesh_Data) -> Mesh_Handle {
@@ -161,7 +162,7 @@ add_material :: proc(r: ^Renderer, shader: Shader_Handle, textures: []Texture_Ha
     assert(size_of(T) == int(s.params_size), "add_material: params don't match the shader's params_size")
     assert(len(textures) == int(s.num_textures), "add_material: wrong number of textures for the shader")
 
-    m := Material{shader = shader}
+    m := Material{shader = shader, params_type = T}
     copy(m.textures[:], textures)
     mem.copy(&m.params, &params, size_of(T))
     append(&r.materials, m)
