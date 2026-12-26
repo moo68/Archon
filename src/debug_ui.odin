@@ -4,7 +4,8 @@ package main
 // touches ImGui is in this file.
 //
 // ImGui owns its own pipeline, shaders and buffers, and keeps its state in a
-// global context, so there's no struct here. To remove the debug UI: delete
+// global context, so there's no struct here; our own UI state is the few private
+// variables below. To remove the debug UI: delete
 // this file and third_party/imgui, then the calls the compiler complains about
 // (main, poll_input and render_frame).
 
@@ -16,6 +17,19 @@ import sdl "vendor:sdl3"
 import imgui "../third_party/imgui"
 import "../third_party/imgui/imgui_impl_sdl3"
 import "../third_party/imgui/imgui_impl_sdlgpu3"
+
+@(private="file")
+selected_entity: Maybe(Entity)
+
+// The selected entity's rotation in degrees, as shown in the UI. Many angles
+// describe the same rotation, so converting from the quaternion every frame
+// would make the numbers jump while dragging. Instead the angles are kept, along
+// with the quaternion they match, and converted again only if that changes.
+@(private="file")
+shown_rotation: struct {
+    degrees:  [3]f32,
+    rotation: quaternion128,
+}
 
 // Call after init_renderer, and shut down before shutdown_renderer.
 init_debug_ui :: proc(r: ^Renderer) {
@@ -34,6 +48,9 @@ init_debug_ui :: proc(r: ^Renderer) {
     for &color in style.Colors {
         for i in 0..<3 do color[i] = srgb_to_linear(color[i])
     }
+    // Transparency also blends in linear space, which changes how strong it looks
+    style.DisabledAlpha = srgb_to_linear(style.DisabledAlpha) // else barely grayed out
+    style.Colors[imgui.Col.PopupBg].w = 1                     // else dropdowns show what's behind them
 
     if !imgui_impl_sdl3.InitForSDLGPU(r.window) do log.panicf("Failed to initialize ImGui's SDL3 backend!")
     info := imgui_impl_sdlgpu3.InitInfo{
@@ -85,10 +102,11 @@ update_debug_ui :: proc(r: ^Renderer, registry: ^Registry, input: Input) {
         // Only used the first time: ImGui remembers the window's place in imgui.ini.
         font_size := imgui.GetFontSize()
         imgui.SetNextWindowPos({font_size, font_size}, .FirstUseEver)
-        imgui.SetNextWindowSize({font_size * 28, font_size * 40}, .FirstUseEver)
+        imgui.SetNextWindowSize({font_size * 28, font_size * 50}, .FirstUseEver)
 
         if imgui.Begin("Debug") { // false while collapsed
             if imgui.CollapsingHeader("Scene", {.DefaultOpen}) do scene_section(r, registry)
+            if imgui.CollapsingHeader("Entities", {.DefaultOpen}) do entities_section(r, registry)
         }
         imgui.End() // needed even if Begin returned false
     }
@@ -146,13 +164,182 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     imgui.DragFloat("Intensity", &r.sun.intensity, 0.01, 0, 100, flags = imgui.SliderFlags_AlwaysClamp)
 }
 
-// A line of text with Odin's formatting instead of C's. Uses a stack buffer,
-// since nothing frees the temp allocator each frame. Long text is cut off.
+// A list of every entity, then an editor for each component of the selected one.
+@(private="file")
+entities_section :: proc(r: ^Renderer, registry: ^Registry) {
+    if imgui.BeginChild("Entity list", {0, imgui.GetTextLineHeightWithSpacing() * 10}, {.Borders, .ResizeY}) {
+        for i in 0..<registry.num_entities {
+            entity := Entity(i)
+            buffer: [128]byte
+            label := entity_label(registry, entity, buffer[:])
+            if label == nil do continue
+            if imgui.Selectable(label, selected_entity == entity) do selected_entity = entity
+        }
+    }
+    imgui.EndChild() // needed even if BeginChild returned false
+
+    entity, selected := selected_entity.?
+    if !selected {
+        ui_text("Select an entity to edit it")
+        return
+    }
+
+    // Widgets are identified by their label plus the pushed ids, so every entity
+    // and component needs its own id (several have a "Color")
+    imgui.PushIDInt(i32(entity))
+    defer imgui.PopID()
+
+    if transform := get_component(&registry.transforms, entity); transform != nil {
+        imgui.SeparatorText("Transform")
+        imgui.PushID("Transform")
+        edit_transform(transform)
+        imgui.PopID()
+    }
+    if renderable := get_component(&registry.renderables, entity); renderable != nil {
+        imgui.SeparatorText("Renderable")
+        imgui.PushID("Renderable")
+        edit_renderable(r, renderable)
+        imgui.PopID()
+    }
+    if light := get_component(&registry.point_lights, entity); light != nil {
+        imgui.SeparatorText("Point_Light")
+        imgui.PushID("Point_Light")
+        edit_light_basics(&light.color, &light.intensity, &light.range)
+        imgui.PopID()
+    }
+    if light := get_component(&registry.spot_lights, entity); light != nil {
+        imgui.SeparatorText("Spot_Light")
+        imgui.PushID("Spot_Light")
+        edit_light_basics(&light.color, &light.intensity, &light.range)
+        edit_spot_angles(light)
+        imgui.PopID()
+    }
+}
+
+// "7: Transform, Point_Light", written into buffer. nil if the entity has no components.
+@(private="file")
+entity_label :: proc(registry: ^Registry, entity: Entity, buffer: []byte) -> cstring {
+    names: [4]string
+    num_names := 0
+    if has_component(&registry.transforms, entity)   { names[num_names] = "Transform";   num_names += 1 }
+    if has_component(&registry.renderables, entity)  { names[num_names] = "Renderable";  num_names += 1 }
+    if has_component(&registry.point_lights, entity) { names[num_names] = "Point_Light"; num_names += 1 }
+    if has_component(&registry.spot_lights, entity)  { names[num_names] = "Spot_Light";  num_names += 1 }
+    if num_names == 0 do return nil
+
+    text := format_text(buffer, "%d: %s", entity, names[0])
+    for name in names[1:num_names] {
+        length := len(text)
+        format_text(buffer[length:], ", %s", name) // continues where text ends
+    }
+    return text
+}
+
+@(private="file")
+edit_transform :: proc(transform: ^Transform) {
+    imgui.DragFloat3("Position", &transform.position, 0.02)
+
+    if transform.rotation != shown_rotation.rotation {
+        x, y, z := linalg.euler_angles_from_quaternion_f32(transform.rotation, .XYZ)
+        shown_rotation.degrees  = {x, y, z} * math.DEG_PER_RAD + 0 // + 0 turns -0 into 0
+        shown_rotation.rotation = transform.rotation
+    }
+    if imgui.DragFloat3("Rotation", &shown_rotation.degrees, 0.5, format = "%.1f") {
+        radians := shown_rotation.degrees * math.RAD_PER_DEG
+        transform.rotation = linalg.quaternion_from_euler_angles_f32(radians.x, radians.y, radians.z, .XYZ)
+        shown_rotation.rotation = transform.rotation
+    }
+
+    // Never 0: transform_normal_matrix would divide by zero
+    imgui.DragFloat3("Scale", &transform.scale, 0.01, 0.001, 1000, flags = imgui.SliderFlags_AlwaysClamp)
+}
+
+// The mesh must have every attribute the material's shader reads, or draw_mesh
+// panics. So each dropdown grays out what doesn't work with the other one, and
+// says which attribute is missing.
+@(private="file")
+edit_renderable :: proc(r: ^Renderer, renderable: ^Renderable) {
+    buffer: [128]byte
+    if imgui.BeginCombo("Mesh", mesh_label(r, renderable.mesh, {}, buffer[:])) {
+        for _, i in r.meshes {
+            mesh    := Mesh_Handle(i)
+            missing := missing_attributes(r, mesh, renderable.material)
+            label   := mesh_label(r, mesh, missing, buffer[:])
+            if imgui.Selectable(label, mesh == renderable.mesh, {.Disabled} if missing != {} else {}) {
+                renderable.mesh = mesh
+            }
+        }
+        imgui.EndCombo()
+    }
+    if imgui.BeginCombo("Material", material_label(r, renderable.material, {}, buffer[:])) {
+        for _, i in r.materials {
+            material := Material_Handle(i)
+            missing  := missing_attributes(r, renderable.mesh, material)
+            label    := material_label(r, material, missing, buffer[:])
+            if imgui.Selectable(label, material == renderable.material, {.Disabled} if missing != {} else {}) {
+                renderable.material = material
+            }
+        }
+        imgui.EndCombo()
+    }
+}
+
+// What the material's shader reads that the mesh doesn't have. Empty if they work together.
+@(private="file")
+missing_attributes :: proc(r: ^Renderer, mesh: Mesh_Handle, material: Material_Handle) -> Vertex_Attributes {
+    shader := r.shaders[r.materials[material].shader]
+    return shader.attributes - r.meshes[mesh].attributes
+}
+
+@(private="file")
+mesh_label :: proc(r: ^Renderer, mesh: Mesh_Handle, missing: Vertex_Attributes, buffer: []byte) -> cstring {
+    // Naming one missing attribute is enough
+    for attribute in missing do return format_text(buffer, "Mesh %d: has no %v", mesh, attribute)
+    return format_text(buffer, "Mesh %d (%d triangles)", mesh, r.meshes[mesh].num_indices / 3)
+}
+
+@(private="file")
+material_label :: proc(r: ^Renderer, material: Material_Handle, missing: Vertex_Attributes, buffer: []byte) -> cstring {
+    for attribute in missing do return format_text(buffer, "Material %d: needs %v", material, attribute)
+    return format_text(buffer, "Material %d (shader %d)", material, r.materials[material].shader)
+}
+
+// What point and spot lights have in common. make_light_uniforms panics on a
+// range of 0, so it stays above that.
+@(private="file")
+edit_light_basics :: proc(color: ^[3]f32, intensity, range: ^f32) {
+    imgui.ColorEdit3("Color", color, COLOR_FLAGS)
+    imgui.DragFloat("Intensity", intensity, 0.05, 0, 1000, flags = imgui.SliderFlags_AlwaysClamp)
+    imgui.DragFloat("Range", range, 0.05, 0.01, 1000, flags = imgui.SliderFlags_AlwaysClamp)
+}
+
+// make_light_uniforms panics unless 0 <= inner <= outer <= 90 degrees. The clamps
+// are in radians, since converting from degrees can round to just past a limit.
+@(private="file")
+edit_spot_angles :: proc(light: ^Spot_Light) {
+    inner := light.inner_angle * math.DEG_PER_RAD
+    outer := light.outer_angle * math.DEG_PER_RAD
+    if imgui.DragFloat("Inner angle", &inner, 0.2, 0, outer, "%.1f", imgui.SliderFlags_AlwaysClamp) {
+        light.inner_angle = clamp(inner * math.RAD_PER_DEG, 0, light.outer_angle)
+    }
+    if imgui.DragFloat("Outer angle", &outer, 0.2, inner, 90, "%.1f", imgui.SliderFlags_AlwaysClamp) {
+        light.outer_angle = clamp(outer * math.RAD_PER_DEG, light.inner_angle, math.PI / 2)
+    }
+}
+
 @(private="file")
 ui_text :: proc(format: string, args: ..any) {
     buffer: [256]byte
-    fmt.bprintf(buffer[:len(buffer) - 1], format, ..args) // the last byte stays 0
-    imgui.TextUnformatted(cstring(&buffer[0]))            // ImGui copies it
+    imgui.TextUnformatted(format_text(buffer[:], format, ..args)) // ImGui copies it
+}
+
+// Formats into buffer as a cstring, for ImGui. Text that doesn't fit is cut off.
+// Used instead of fmt.ctprintf because nothing frees the temp allocator each frame.
+@(private="file")
+format_text :: proc(buffer: []byte, format: string, args: ..any) -> cstring {
+    text := fmt.bprintf(buffer[:len(buffer) - 1], format, ..args)
+    buffer[len(text)] = 0
+    return cstring(&buffer[0])
 }
 
 @(private="file")
