@@ -54,7 +54,7 @@ add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_H
         materials[i] = add_gltf_material(r, data, &gltf_material, shader, path, image_textures)
     }
     default_material := add_material(r, shader, {r.white_texture},
-        Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1})
+        Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1, uv_scale = 1})
 
     model: Model
     // Every node with a mesh, in any scene. node_transform_world walks up the
@@ -160,7 +160,7 @@ add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf
     shader: Shader_Handle, gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
 
     // glTF's default roughness is 1
-    params := Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1}
+    params := Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1, uv_scale = 1}
     texture := r.white_texture
 
     if gltf_material.has_pbr_metallic_roughness {

@@ -449,6 +449,8 @@ materials_section :: proc(r: ^Renderer, registry: ^Registry) {
             // Drag speed grows with the value, so both 0.05 and 50 are easy to adjust
             number := (^f32)(value)
             imgui.DragFloat(label, number, max(abs(number^) * 0.01, 0.005))
+        case [2]f32:
+            imgui.DragFloat2(label, (^[2]f32)(value), 0.05)
         // There's no way to tell colors from other vectors, so all of them get a color picker
         case [3]f32:
             imgui.ColorEdit3(label, (^[3]f32)(value), COLOR_FLAGS)
@@ -470,7 +472,7 @@ edit_light_basics :: proc(color: ^[3]f32, intensity, range: ^f32) {
 }
 
 // make_light_uniforms panics unless 0 <= inner <= outer <= 90 degrees. The clamps
-// are in radians, since converting from degrees can round to just past a limit.renderer during Christmas break and I'm
+// are in radians, since converting from degrees can round to just past a limit.
 @(private="file")
 edit_spot_angles :: proc(light: ^Spot_Light) {
     inner := light.inner_angle * math.DEG_PER_RAD

@@ -9,6 +9,8 @@ cbuffer Material_Params : register(b1, space3) {
     float4 base_color;
     float3 specular;
     float  roughness;
+    float2 uv_scale;
+    float2 _padding;
 };
 
 Texture2D    base_texture : register(t0, space2);
@@ -39,7 +41,7 @@ VertexOutput vertex_main(VertexInput input) {
 }
 
 float4 fragment_main(VertexOutput input) : SV_Target0 {
-    float4 color = base_texture.Sample(base_sampler, input.uv) * base_color;
+    float4 color = base_texture.Sample(base_sampler, input.uv * uv_scale) * base_color;
 
     Surface surface;
     surface.position   = input.world_position;

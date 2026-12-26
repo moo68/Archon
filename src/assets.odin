@@ -102,6 +102,8 @@ Lit_Params :: struct {
     base_color: [4]f32, // diffuse, and also ambient
     specular:   [3]f32, // highlight color
     roughness:  f32,    // highlight size: 0 = small and sharp, 1 = broad
+    uv_scale:   [2]f32, // how many times the texture repeats; 1 = once. Don't leave it 0: that shows a single point of it
+    _padding:   [2]f32,
 }
 
 // A model is a list of parts, one per mesh primitive (e.g. from a glTF file).

@@ -46,12 +46,12 @@ main :: proc() {
     missing_texture := add_texture(&renderer, "../assets/textures/missing.png")
     checkerboard_texture := add_texture(&renderer, "../assets/textures/checkerboard.png") // 14 x 14 squares
 
-    white_lit   := add_material(&renderer, lit, {renderer.white_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5})
-    face_lit    := add_material(&renderer, lit, {face_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5})
-    missing_lit := add_material(&renderer, lit, {missing_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5})
+    white_lit   := add_material(&renderer, lit, {renderer.white_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
+    face_lit    := add_material(&renderer, lit, {face_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
+    missing_lit := add_material(&renderer, lit, {missing_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
     white_unlit := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = 1})
     face_unlit  := add_material(&renderer, unlit, {face_texture}, Unlit_Params{base_color = 1})
-    checkerboard_lit := add_material(&renderer, lit, {checkerboard_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5})
+    checkerboard_lit := add_material(&renderer, lit, {checkerboard_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
 
     // glTF models bring their own meshes and lit materials
     duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit)
