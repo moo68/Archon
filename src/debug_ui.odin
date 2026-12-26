@@ -8,8 +8,10 @@ package main
 // this file and third_party/imgui, then the calls the compiler complains about
 // (main, poll_input and render_frame).
 
+import "core:fmt"
 import "core:log"
 import "core:math"
+import "core:math/linalg"
 import sdl "vendor:sdl3"
 import imgui "../third_party/imgui"
 import "../third_party/imgui/imgui_impl_sdl3"
@@ -58,9 +60,14 @@ debug_ui_wants_keyboard :: proc() -> bool {
     return imgui.GetIO().WantTextInput
 }
 
-// Builds this frame's UI. Call once per frame, before render_frame. The panels
-// only show while the mouse is free (Tab), since they can't be used otherwise.
-update_debug_ui :: proc(input: Input) {
+// Builds this frame's UI, which edits the renderer and entities directly. Call
+// once per frame, before anything that should see the edits (make_light_uniforms,
+// render_frame). The panels only show while the mouse is free (Tab), since they
+// can't be used otherwise.
+//
+// Takes the whole Registry, the one exception to "systems only get the component
+// sets they need": an inspector really does work with all of them.
+update_debug_ui :: proc(r: ^Renderer, registry: ^Registry, input: Input) {
     // A captured mouse still sends events; don't let them hover or click anything
     io := imgui.GetIO()
     if input.mouse_captured {
@@ -74,8 +81,16 @@ update_debug_ui :: proc(input: Input) {
     imgui.NewFrame()
 
     if !input.mouse_captured {
-        // TEMPORARY (UI trial step 1): ImGui's own demo window. Replaced by our panels.
-        imgui.ShowDemoWindow()
+        // Sizes are relative to the font, so they scale with the display.
+        // Only used the first time: ImGui remembers the window's place in imgui.ini.
+        font_size := imgui.GetFontSize()
+        imgui.SetNextWindowPos({font_size, font_size}, .FirstUseEver)
+        imgui.SetNextWindowSize({font_size * 28, font_size * 40}, .FirstUseEver)
+
+        if imgui.Begin("Debug") { // false while collapsed
+            if imgui.CollapsingHeader("Scene", {.DefaultOpen}) do scene_section(r, registry)
+        }
+        imgui.End() // needed even if Begin returned false
     }
 
     imgui.Render() // only builds triangles; render_debug_ui draws them
@@ -98,6 +113,46 @@ render_debug_ui :: proc(command_buffer: ^sdl.GPUCommandBuffer, target: ^sdl.GPUT
     render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, nil)
     imgui_impl_sdlgpu3.RenderDrawData(draw_data, command_buffer, render_pass)
     sdl.EndGPURenderPass(render_pass)
+}
+
+// Colors are linear, like everywhere in the engine, so the numbers are lower
+// than an image editor's for the same color. The preview square is accurate.
+@(private="file")
+COLOR_FLAGS :: imgui.ColorEditFlags{.Float}
+
+@(private="file")
+scene_section :: proc(r: ^Renderer, registry: ^Registry) {
+    fps := imgui.GetIO().Framerate // averaged over the last 60 frames
+    ui_text("%.2f ms per frame (%.0f fps)", 1000 / fps, fps)
+
+    num_lights := len(registry.point_lights.components) + len(registry.spot_lights.components)
+    ui_text("%d of %d lights", num_lights, MAX_LIGHTS)
+
+    imgui.Checkbox("Wireframe (F1)", &r.show_wireframe)
+    imgui.ColorEdit3("Ambient light", &r.ambient_light, COLOR_FLAGS)
+
+    imgui.SeparatorText("Sun")
+    // A sun that was never set up has no direction, and make_light_uniforms
+    // panics if one gets an intensity. Start it at noon.
+    if r.sun.direction == {} do r.sun.direction = {0, -1, 0}
+
+    // Edit a copy, so a direction of zero (or too close to it) never gets stored
+    direction := r.sun.direction
+    if imgui.DragFloat3("Direction", &direction, 0.01, -1, 1, flags = imgui.SliderFlags_AlwaysClamp) &&
+        linalg.length(direction) > 0.01 {
+        r.sun.direction = direction
+    }
+    imgui.ColorEdit3("Color", &r.sun.color, COLOR_FLAGS)
+    imgui.DragFloat("Intensity", &r.sun.intensity, 0.01, 0, 100, flags = imgui.SliderFlags_AlwaysClamp)
+}
+
+// A line of text with Odin's formatting instead of C's. Uses a stack buffer,
+// since nothing frees the temp allocator each frame. Long text is cut off.
+@(private="file")
+ui_text :: proc(format: string, args: ..any) {
+    buffer: [256]byte
+    fmt.bprintf(buffer[:len(buffer) - 1], format, ..args) // the last byte stays 0
+    imgui.TextUnformatted(cstring(&buffer[0]))            // ImGui copies it
 }
 
 @(private="file")

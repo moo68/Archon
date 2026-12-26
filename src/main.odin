@@ -184,7 +184,7 @@ main :: proc() {
             update_fly_camera(&camera, clock.delta_time, input)
         }
 
-        update_debug_ui(input)
+        update_debug_ui(&renderer, &registry, input)
 
         // TEMPORARY (test scene): F2 toggles the sun
         if key_pressed(input, .F2) do renderer.sun.intensity = 0 if renderer.sun.intensity > 0 else SUN_INTENSITY
