@@ -89,8 +89,8 @@ make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32,
     for light, i in point_lights.components {
         entity    := point_lights.entities[i]
         transform := get_component(transforms, entity)
-        if transform == nil do log.panicf("make_light_uniforms: entity %v has a Point_Light but no Transform", entity)
-        if light.range <= 0 do log.panicf("make_light_uniforms: entity %v has a Point_Light with range %v", entity, light.range)
+        if transform == nil do log.panicf("make_light_uniforms: %v has a Point_Light but no Transform", entity)
+        if light.range <= 0 do log.panicf("make_light_uniforms: %v has a Point_Light with range %v", entity, light.range)
 
         uniforms.lights[uniforms.num_lights] = {
             position    = transform.position,
@@ -105,10 +105,10 @@ make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32,
     for light, i in spot_lights.components {
         entity    := spot_lights.entities[i]
         transform := get_component(transforms, entity)
-        if transform == nil do log.panicf("make_light_uniforms: entity %v has a Spot_Light but no Transform", entity)
-        if light.range <= 0 do log.panicf("make_light_uniforms: entity %v has a Spot_Light with range %v", entity, light.range)
+        if transform == nil do log.panicf("make_light_uniforms: %v has a Spot_Light but no Transform", entity)
+        if light.range <= 0 do log.panicf("make_light_uniforms: %v has a Spot_Light with range %v", entity, light.range)
         if light.inner_angle < 0 || light.inner_angle > light.outer_angle || light.outer_angle > math.PI / 2 {
-            log.panicf("make_light_uniforms: entity %v has a Spot_Light with bad angles (inner %v, outer %v radians)",
+            log.panicf("make_light_uniforms: %v has a Spot_Light with bad angles (inner %v, outer %v radians)",
                 entity, light.inner_angle, light.outer_angle)
         }
 

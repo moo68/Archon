@@ -202,7 +202,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
         for renderable, i in renderables.components {
             entity    := renderables.entities[i]
             transform := get_component(transforms, entity)
-            if transform == nil do log.panicf("render_frame: entity %v has a Renderable but no Transform", entity)
+            if transform == nil do log.panicf("render_frame: %v has a Renderable but no Transform", entity)
 
             mat    := r.materials[renderable.material]
             shader := r.shaders[mat.shader]

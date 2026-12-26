@@ -8,15 +8,25 @@ package main
 // Systems are plain procedures that take ONLY the component sets they need
 // (e.g. render_frame takes transforms and renderables), never the whole Registry.
 
+import "core:log"
 import "core:math/linalg"
 
-// Ids are handed out in order and never reused (no entity removal yet).
-Entity :: distinct u32
+// An id: which entity (index), and which use of that index (generation).
+// Deleting an entity frees its index for reuse and raises the generation, so an
+// old copy of the id never matches the entity that has the index now. Looking up
+// components with an old id finds nothing.
+//
+// Generations start at 1, so the zero value never refers to an entity.
+Entity :: struct {
+    index, generation: u32,
+}
 
 // Owns every component set. The zero value is ready to use.
-// A new component type is a new field here plus a line in destroy_registry.
+// A new component type is a new field here, plus a line in destroy_registry and
+// one in delete_entity.
 Registry :: struct {
-    num_entities: u32,
+    generations:  [dynamic]u32, // the current generation of every index ever used
+    free_indices: [dynamic]u32, // deleted indices waiting to be reused; a stack
     transforms:   Sparse_Set(Transform),
     renderables:  Sparse_Set(Renderable),
     point_lights: Sparse_Set(Point_Light),
@@ -35,6 +45,8 @@ Renderable :: struct {
 }
 
 destroy_registry :: proc(registry: ^Registry) {
+    delete(registry.generations)
+    delete(registry.free_indices)
     destroy_sparse_set(&registry.transforms)
     destroy_sparse_set(&registry.renderables)
     destroy_sparse_set(&registry.point_lights)
@@ -50,22 +62,54 @@ destroy_registry :: proc(registry: ^Registry) {
 //
 // There are deliberately no per-combination helpers.
 add_entity :: proc(registry: ^Registry) -> Entity {
-    entity := Entity(registry.num_entities)
-    registry.num_entities += 1
-    return entity
+    if len(registry.free_indices) > 0 {
+        index := pop(&registry.free_indices)
+        return {index, registry.generations[index]} // delete_entity already raised it
+    }
+    append(&registry.generations, 1)
+    return {u32(len(registry.generations) - 1), 1}
+}
+
+// False once the entity has been deleted, even if its index is in use again.
+is_alive :: proc(registry: ^Registry, entity: Entity) -> bool {
+    return int(entity.index) < len(registry.generations) && registry.generations[entity.index] == entity.generation
+}
+
+// Removes all of the entity's components and frees its index for reuse. Every
+// copy of this Entity is out of date afterwards: is_alive and has_component
+// return false, and get_component returns nil. Panics if it's already deleted.
+//
+// Limits to know about:
+//   - Adding a component to a deleted entity is NOT caught, because add_component
+//     only sees its own set, not the Registry. The component stays behind, and
+//     add_component panics later, when the index is reused and gets the same
+//     component. If you hold on to an Entity, check is_alive before adding to it.
+//   - Don't delete entities while looping over a component set. Removing a
+//     component moves the set's last one into its place, so the loop would skip
+//     it. Collect the entities first, then delete them.
+//   - Every component type needs a line here. If one is missing, that component
+//     outlives its entity, with the same result as the first limit.
+delete_entity :: proc(registry: ^Registry, entity: Entity) {
+    if !is_alive(registry, entity) do log.panicf("delete_entity: %v doesn't exist or is already deleted", entity)
+
+    if has_component(&registry.transforms, entity)   do remove_component(&registry.transforms, entity)
+    if has_component(&registry.renderables, entity)  do remove_component(&registry.renderables, entity)
+    if has_component(&registry.point_lights, entity) do remove_component(&registry.point_lights, entity)
+    if has_component(&registry.spot_lights, entity)  do remove_component(&registry.spot_lights, entity)
+
+    registry.generations[entity.index] += 1
+    append(&registry.free_indices, entity.index)
 }
 
 // Convenience wrapper: one entity per part of the model (a model has a
 // variable number of parts), each given the same Transform and its part's
-// Renderable via the calls above. Returns the first; they're consecutive.
-add_model_entities :: proc(registry: ^Registry, r: ^Renderer, model: Model_Handle, transform: Transform) -> (first: Entity) {
-    first = Entity(registry.num_entities)
+// Renderable via the calls above.
+add_model_entities :: proc(registry: ^Registry, r: ^Renderer, model: Model_Handle, transform: Transform) {
     for part in r.models[model].parts {
         entity := add_entity(registry)
         add_component(&registry.transforms, entity, transform)
         add_component(&registry.renderables, entity, Renderable{mesh = part.mesh, material = part.material})
     }
-    return first
 }
 
 // Always create Transforms with this: a zero-initialized Transform has zero

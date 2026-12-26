@@ -192,11 +192,11 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
     }
 
     if imgui.BeginChild("Entity list", {0, imgui.GetTextLineHeightWithSpacing() * 10}, {.Borders, .ResizeY}) {
-        for i in 0..<registry.num_entities {
-            entity := Entity(i)
+        for generation, i in registry.generations {
+            entity := Entity{u32(i), generation}
             buffer: [128]byte
             label := entity_label(registry, entity, buffer[:])
-            if label == nil do continue
+            if label == nil do continue // a deleted index, or an entity without components
             if imgui.Selectable(label, selected_entity == entity) do selected_entity = entity
             if scroll_to_selected && selected_entity == entity {
                 imgui.SetScrollHereY()
@@ -207,19 +207,18 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
     imgui.EndChild() // needed even if BeginChild returned false
 
     entity, selected := selected_entity.?
-    if !selected {
+    if !selected || !is_alive(registry, entity) {
         ui_text("Select an entity to edit it")
         return
     }
 
     // Widgets are identified by their label plus the pushed ids, so every entity
     // and component needs its own id (several have a "Color")
-    imgui.PushIDInt(i32(entity))
+    imgui.PushIDInt(i32(entity.index))
     defer imgui.PopID()
 
     if imgui.Button("Delete entity") {
         delete_entity(registry, entity)
-        selected_entity = nil
         return
     }
 
@@ -259,9 +258,10 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         imgui.PopID()
     }
 
-    // Removing the last component is the same as deleting the entity
+    // Transform can only be removed last, and an entity with nothing left wouldn't
+    // show up in the list, so delete it
     if !has_component(&registry.transforms, entity) {
-        selected_entity = nil
+        delete_entity(registry, entity)
         return
     }
     add_component_buttons(r, registry, entity)
@@ -293,16 +293,6 @@ add_component_buttons :: proc(r: ^Renderer, registry: ^Registry, entity: Entity)
                 inner_angle = 20 * math.RAD_PER_DEG, outer_angle = 30 * math.RAD_PER_DEG})
         }
     }
-}
-
-// Removes every component. The id stays used up (ids are never reused), so
-// anything still holding it just finds no components.
-@(private="file")
-delete_entity :: proc(registry: ^Registry, entity: Entity) {
-    if has_component(&registry.transforms, entity)   do remove_component(&registry.transforms, entity)
-    if has_component(&registry.renderables, entity)  do remove_component(&registry.renderables, entity)
-    if has_component(&registry.point_lights, entity) do remove_component(&registry.point_lights, entity)
-    if has_component(&registry.spot_lights, entity)  do remove_component(&registry.spot_lights, entity)
 }
 
 // What a new Renderable starts with.
@@ -339,7 +329,7 @@ entity_label :: proc(registry: ^Registry, entity: Entity, buffer: []byte) -> cst
     if has_component(&registry.spot_lights, entity)  { names[num_names] = "Spot_Light";  num_names += 1 }
     if num_names == 0 do return nil
 
-    text := format_text(buffer, "%d: %s", entity, names[0])
+    text := format_text(buffer, "%d: %s", entity.index, names[0])
     for name in names[1:num_names] {
         length := len(text)
         format_text(buffer[length:], ", %s", name) // continues where text ends
