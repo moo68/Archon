@@ -28,6 +28,7 @@ poll_input :: proc(input: ^Input) {
 
     event: sdl.Event
     for sdl.PollEvent(&event) {
+        process_debug_ui_event(&event)
         #partial switch event.type {
         case .QUIT:
             input.quit_requested = true

@@ -230,6 +230,8 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
         }
 
         sdl.EndGPURenderPass(render_pass)
+
+        render_debug_ui(command_buffer, swapchain_texture)
     }
 
     if !sdl.SubmitGPUCommandBuffer(command_buffer) do log.panicf("Failed to submit command buffer! %s", sdl.GetError())

@@ -37,6 +37,9 @@ main :: proc() {
     renderer := init_renderer("Archon", debug_mode = true)
     defer shutdown_renderer(&renderer)
 
+    init_debug_ui(&renderer)
+    defer shutdown_debug_ui()
+
     // Entities and their components
     registry: Registry
     defer destroy_registry(&registry)
@@ -172,11 +175,16 @@ main :: proc() {
 
         // Input, then what it means (app-level key bindings)
         poll_input(&input)
-        if input.quit_requested || key_pressed(input, .ESCAPE) do break
-        if key_pressed(input, .F1) do renderer.show_wireframe = !renderer.show_wireframe
-        if key_pressed(input, .TAB) do set_mouse_captured(&input, renderer.window, !input.mouse_captured)
+        if input.quit_requested do break
+        if !debug_ui_wants_keyboard() {
+            if key_pressed(input, .ESCAPE) do break
+            if key_pressed(input, .F1) do renderer.show_wireframe = !renderer.show_wireframe
+            if key_pressed(input, .TAB) do set_mouse_captured(&input, renderer.window, !input.mouse_captured)
 
-        update_fly_camera(&camera, clock.delta_time, input)
+            update_fly_camera(&camera, clock.delta_time, input)
+        }
+
+        update_debug_ui(input)
 
         // TEMPORARY (test scene): F2 toggles the sun
         if key_pressed(input, .F2) do renderer.sun.intensity = 0 if renderer.sun.intensity > 0 else SUN_INTENSITY
