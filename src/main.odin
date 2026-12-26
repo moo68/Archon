@@ -69,7 +69,8 @@ main :: proc() {
     add_model_entities(&registry, &renderer, duck_model, make_transform(position = {0.5, 0, 0}))
 
     lamp := add_entity(&registry) 
-    add_component(&registry.transforms, lamp, make_transform(position = {-1, 2, 0}, scale = {0.2, 0.2, 0.2}))
+    add_component(&registry.transforms, lamp, make_transform(position = {-1, 2, 0},
+        rotation = linalg.quaternion_from_euler_angles_f32(45 * math.RAD_PER_DEG, 45 * math.RAD_PER_DEG, 0, .XYZ), scale = {0.2, 0.2, 0.2}))
     add_component(&registry.renderables, lamp, Renderable{mesh = cube_mesh, material = white_unlit})
     add_component(&registry.point_lights, lamp, Point_Light{color = {1, 1, 1}, intensity = 2, range = 5})
 
