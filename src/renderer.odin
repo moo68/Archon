@@ -109,6 +109,12 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
         address_mode_u = .REPEAT,     // or .CLAMP_TO_EDGE, .MIRRORED_REPEAT
         address_mode_v = .REPEAT,
         address_mode_w = .REPEAT,
+        max_lod        = 1000,        // use every mipmap level a texture has (0 would mean only the full-size one)
+
+        // Take up to 16 samples along the direction a surface is tilted away, so
+        // floors seen at a shallow angle stay sharp instead of blurring with their mipmaps
+        enable_anisotropy = true,
+        max_anisotropy    = 16,
     })
     if r.default_sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
 

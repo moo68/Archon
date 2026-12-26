@@ -386,6 +386,15 @@ upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels:
     if !sdl.SubmitGPUCommandBuffer(upload_command) do log.panicf("Failed to submit upload! %s", sdl.GetError())
 }
 
+// Fills every smaller level of a texture from its full-size one. The texture must have more than one level.
+generate_mipmaps :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture) {
+    command_buffer := sdl.AcquireGPUCommandBuffer(device)
+    if command_buffer == nil do log.panicf("Failed to acquire mipmap command buffer! %s", sdl.GetError())
+
+    sdl.GenerateMipmapsForGPUTexture(command_buffer, texture)
+    if !sdl.SubmitGPUCommandBuffer(command_buffer) do log.panicf("Failed to submit mipmap generation! %s", sdl.GetError())
+}
+
 load_texture :: proc(device: ^sdl.GPUDevice, file_path: cstring, srgb := true) -> (^sdl.GPUTexture) {
     width, height, channels: i32
     pixels := stbi.load(file_path, &width, &height, &channels, 4)
@@ -396,19 +405,27 @@ load_texture :: proc(device: ^sdl.GPUDevice, file_path: cstring, srgb := true) -
     return create_texture(device, pixels, width, height, srgb)
 }
 
-// Creates a sampled RGBA8 texture from pixels (width * height * 4 bytes) and uploads them.
+// Creates a sampled RGBA8 texture from pixels (width * height * 4 bytes), uploads
+// them, and fills in its mipmaps: smaller and smaller copies, each half the size
+// of the last, down to 1x1. The GPU picks the copy that best fits how big the
+// texture is on screen, so distant surfaces don't shimmer.
 create_texture :: proc(device: ^sdl.GPUDevice, pixels: [^]u8, width, height: i32, srgb := true) -> ^sdl.GPUTexture {
+    // The full-size level, plus one for each time the longer side can be halved before reaching 1
+    num_levels: u32 = 1
+    for size := max(width, height); size > 1; size /= 2 do num_levels += 1
+
     texture := sdl.CreateGPUTexture(device, {
         type                 = .D2,
         format               = .R8G8B8A8_UNORM_SRGB if srgb else .R8G8B8A8_UNORM,
-        usage                = {.SAMPLER},
+        usage                = {.SAMPLER, .COLOR_TARGET}, // COLOR_TARGET: generating mipmaps draws into the smaller levels
         width                = u32(width),
         height               = u32(height),
         layer_count_or_depth = 1,
-        num_levels           = 1,
+        num_levels           = num_levels,
     })
     if texture == nil do log.panicf("Failed to create texture! %s", sdl.GetError())
 
     upload_texture(device, texture, pixels, width, height)
+    if num_levels > 1 do generate_mipmaps(device, texture)
     return texture
 }
