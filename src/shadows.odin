@@ -1,0 +1,106 @@
+package main
+
+import "core:log"
+import "core:math"
+import "core:math/linalg"
+import sdl "vendor:sdl3"
+
+SHADOW_MAP_SIZE :: 2048
+SUN_NEAR_PLANE  :: 0
+SUN_FAR_PLANE   :: 20
+
+Shadow_Map :: struct {
+    texture: ^sdl.GPUTexture,
+    pipeline: ^sdl.GPUGraphicsPipeline,
+}
+
+create_shadow_map   :: proc(r: ^Renderer) -> Shadow_Map {
+    shadow_map : Shadow_Map
+
+    depth_texture := create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER}, 
+            SHADOW_MAP_SIZE, SHADOW_MAP_SIZE)
+    shadow_map.texture = depth_texture
+
+    vert_path : cstring = "shaders/shadow_map.vert.spv"
+    frag_path : cstring = "shaders/shadow_map.frag.spv"
+    vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
+    frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main")
+
+    shadow_map.pipeline = create_pipeline(r, {
+        vertex_stage = vert_stage,
+        fragment_stage = frag_stage,
+        attributes = {.Position},
+        depth_only = true,
+    })
+
+    sdl.ReleaseGPUShader(r.device, vert_stage)
+    sdl.ReleaseGPUShader(r.device, frag_stage)
+
+    return shadow_map
+}
+
+destroy_shadow_map :: proc(device: ^sdl.GPUDevice, shadow_map: Shadow_Map) {
+    sdl.ReleaseGPUGraphicsPipeline(device, shadow_map.pipeline)
+    sdl.ReleaseGPUTexture(device, shadow_map.texture)
+}
+
+// Like perspective, but the visible space is a box (width x height, from near to
+// far) instead of a pyramid, so distance doesn't change an object's size. The
+// view looks down -Z: z = -near becomes depth 0, and z = -far becomes depth 1.
+orthographic :: proc(width, height, near, far: f32) -> (m: matrix[4,4]f32) {
+    m[0, 0] = 2 / width
+    m[1, 1] = 2 / height
+    m[2, 2] = 1 / (near - far)
+    m[2, 3] = near / (near - far)
+    m[3, 3] = 1
+    return
+}
+
+sun_view_projection :: proc(direction: [3]f32) -> matrix[4,4]f32 {
+    // If the sun is pointing down vertically, WORLD_UP can't compute "right"
+    up := WORLD_UP if abs(direction.y) < 0.99 else [3]f32{0, 0, -1}
+
+    sun_projection := orthographic(12, 12, SUN_NEAR_PLANE, SUN_FAR_PLANE)
+    sun_view := linalg.matrix4_look_at_f32(-direction * 10, {0, 0, 0}, up)
+
+    return sun_projection * sun_view
+}
+
+render_shadow_map :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, sun_direction: [3]f32,
+    transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
+
+    if sun_direction == {0, 0, 0} do return
+
+    depth_target := sdl.GPUDepthStencilTargetInfo{
+        texture          = r.shadow_map.texture,
+        clear_depth      = 1.0,
+        load_op          = .CLEAR,
+        store_op         = .STORE,
+        stencil_load_op  = .DONT_CARE,
+        stencil_store_op = .DONT_CARE,
+        cycle            = true,
+    }
+    render_pass := sdl.BeginGPURenderPass(command_buffer, nil, 0, &depth_target)
+
+    frame := Frame_Uniforms{
+        view_projection = sun_view_projection(sun_direction),
+    }
+    sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
+
+    sdl.BindGPUGraphicsPipeline(render_pass, r.shadow_map.pipeline)
+
+    for renderable, i in renderables.components {
+        entity    := renderables.entities[i]
+        transform := get_component(transforms, entity)
+        if transform == nil do log.panicf("render_shadow_map: %v has a Renderable but no Transform", entity)
+
+        object := Object_Uniforms{
+            model = transform_matrix(transform^),
+        }
+        sdl.PushGPUVertexUniformData(command_buffer, 1, &object, size_of(object))
+
+        draw_mesh(render_pass, r.meshes[renderable.mesh], {.Position})
+    }
+
+    sdl.EndGPURenderPass(render_pass)
+}

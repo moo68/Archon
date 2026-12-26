@@ -171,6 +171,18 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     }
     imgui.ColorEdit3("Color", &r.sun.color, COLOR_FLAGS)
     imgui.DragFloat("Intensity", &r.sun.intensity, 0.01, 0, 100, flags = imgui.SliderFlags_AlwaysClamp)
+
+    // What the sun sees. Depth is in the red channel: darker is closer to the sun,
+    // and full red is empty.
+    if imgui.TreeNode("Shadow map") {
+        if r.sun.intensity > 0 {
+            size := imgui.GetContentRegionAvail().x
+            imgui.Image({_TexID = imgui.TextureID(uintptr(r.shadow_map.texture))}, {size, size})
+        } else {
+            ui_text("Not drawn: the sun's intensity is 0")
+        }
+        imgui.TreePop()
+    }
 }
 
 // New entities appear this far in front of the camera.

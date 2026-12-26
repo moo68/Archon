@@ -25,7 +25,7 @@ Object_Uniforms :: struct {
 Pipeline_Desc :: struct {
     vertex_stage, fragment_stage: ^sdl.GPUShader,
     attributes:              Vertex_Attributes, // one vertex buffer slot per attribute, in enum order
-    wireframe, double_sided: bool,
+    wireframe, double_sided, depth_only: bool,
 }
 
 NEAR_PLANE :: 0.1
@@ -61,6 +61,8 @@ Renderer :: struct {
     // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
     sun:           Directional_Light, // zero intensity (the default) = no sun
     ambient_light: [3]f32,            // light that reaches every surface equally, even in shadow
+    shadow_map:    Shadow_Map,
+
 
     // Asset storage, indexed by handle. Nothing is ever removed.
     // These have their own (per-content) lifetime and move out into an Assets
@@ -94,13 +96,15 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
 
     r.color_format = sdl.GetGPUSwapchainTextureFormat(r.device, r.window)
 
-    if sdl.GPUTextureSupportsFormat(r.device, .D32_FLOAT, .D2, {.DEPTH_STENCIL_TARGET}) {
+    if sdl.GPUTextureSupportsFormat(r.device, .D32_FLOAT, .D2, {.DEPTH_STENCIL_TARGET, .SAMPLER}) {
         r.depth_format = .D32_FLOAT
-    } else if sdl.GPUTextureSupportsFormat(r.device, .D24_UNORM, .D2, {.DEPTH_STENCIL_TARGET}) {
+    } else if sdl.GPUTextureSupportsFormat(r.device, .D24_UNORM, .D2, {.DEPTH_STENCIL_TARGET, .SAMPLER}) {
         r.depth_format = .D24_UNORM
     } else {
         r.depth_format = .D16_UNORM
     }
+
+    r.shadow_map = create_shadow_map(&r)
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
@@ -144,6 +148,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
     sdl.ReleaseGPUSampler(device, r.default_sampler)
 
     sdl.ReleaseWindowFromGPUDevice(device, r.window)
+    destroy_shadow_map(device, r.shadow_map)
     sdl.DestroyGPUDevice(device)
     sdl.DestroyWindow(r.window)
     sdl.Quit()
@@ -171,6 +176,9 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
     if swapchain_texture != nil {
         // Make sure the render targets match the swapchain size
         ensure_render_targets(r, swapchain_w, swapchain_h)
+
+        // Shadow map
+        render_shadow_map(command_buffer, r, lights.sun_direction, transforms, renderables)
 
         // Start render pass
         color_target := sdl.GPUColorTargetInfo{
@@ -253,11 +261,12 @@ perspective :: proc(fovy, aspect, near, far: f32) -> (m: matrix[4,4]f32) {
     return
 }
 
-create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, width, height: u32) -> ^sdl.GPUTexture {
+create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, usage: sdl.GPUTextureUsageFlags, 
+    width, height: u32) -> ^sdl.GPUTexture {
     texture := sdl.CreateGPUTexture(device, {
         type                 = .D2,
         format               = format,
-        usage                = {.DEPTH_STENCIL_TARGET},
+        usage                = usage,
         width                = width,
         height               = height,
         layer_count_or_depth = 1,
@@ -313,7 +322,7 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
             compare_op         = .LESS,
         },
         target_info = {
-            num_color_targets         = 1,
+            num_color_targets         = 0 if desc.depth_only else 1,
             color_target_descriptions = &color_target_description,
             has_depth_stencil_target  = true,
             depth_stencil_format      = r.depth_format,
@@ -348,7 +357,7 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
     if targets.depth_texture != nil && targets.width == width && targets.height == height do return
 
     destroy_render_targets(r.device, targets^)
-    targets.depth_texture = create_depth_texture(r.device, r.depth_format, width, height)
+    targets.depth_texture = create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height)
     targets.width, targets.height = width, height
 }
 
