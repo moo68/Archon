@@ -8,4 +8,16 @@
 >
 > <sub>**ORIGIN** from Greek *árkhōn* (ἄρχων), "ruler", from *árkhein*, "to rule, to begin"</sub>
 
-![Archon logo](assets/archon_v0_2_0.png)
+Archon is a forward renderer written in Odin with SDL_GPU. It uses a sparse-set entity component system.
+
+Some images below:
+<p align="center">
+  <img src="assets/archon_v0_2_0.png" alt="Archon v0.2.0" width="900">
+  <br>
+  <em><strong>Version 0.2.0</strong> Simple Blinn-Phong lighting with arbitrary shaders, models, and components</em>
+</p>
+<p align="center">
+  <img src="assets/archon_v0_4_2.png" alt="Archon v0.4.2" width="900">
+  <br>
+  <em><strong>Version 0.4.2</strong> Now with a proper debug menu and working rasterized shadows</em>
+</p>
