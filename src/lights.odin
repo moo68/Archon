@@ -20,6 +20,7 @@ Point_Light :: struct {
     color:     [3]f32,
     intensity: f32,    // brightness at a distance of 1 unit
     range:     f32,    // fades to exactly zero here; must be > 0
+    casts_shadows: bool, // off by default: it takes 6 of the MAX_SHADOW_VIEWS, and draws the scene 6 more times
 }
 
 // Shines in a cone from its entity's Transform.position, along the direction the
@@ -131,6 +132,18 @@ upload_light_buffers :: proc(command_buffer: ^sdl.GPUCommandBuffer, device: ^sdl
     sdl.EndGPUCopyPass(copy_pass)
 }
 
+// Takes the next free shadow view for a light. Returns its index.
+@(private="file")
+add_shadow_view :: proc(data: ^Light_Data, view_projection: matrix[4,4]f32) -> i32 {
+    if data.num_shadow_views >= MAX_SHADOW_VIEWS {
+        log.panicf("gather_lights: the lights need more than MAX_SHADOW_VIEWS (%d) shadow views", MAX_SHADOW_VIEWS)
+    }
+    index := data.num_shadow_views
+    data.shadow_views[index] = view_projection
+    data.num_shadow_views += 1
+    return i32(index)
+}
+
 // Gathers every light in the scene. Rebuilt from scratch each frame, so moving
 // or changing a light needs nothing else.
 gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_center: [3]f32,
@@ -158,13 +171,22 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_cent
         if transform == nil do log.panicf("gather_lights: %v has a Point_Light but no Transform", entity)
         if light.range <= 0 do log.panicf("gather_lights: %v has a Point_Light with range %v", entity, light.range)
 
+        first_shadow_view: i32 = -1
+        if light.casts_shadows {
+            first_shadow_view = i32(data.num_shadow_views)
+            for direction in POINT_LIGHT_VIEW_DIRECTIONS {
+                add_shadow_view(&data, light_view_projection(transform.position, direction,
+                    point_light_view_angle(), light.range))
+            }
+        }
+
         data.lights[data.global.num_lights] = {
             position    = transform.position,
             range       = light.range,
             color       = light.color * light.intensity,
             cone_scale  = 0,
             cone_offset = 1,
-            first_shadow_view = -1,
+            first_shadow_view = first_shadow_view,
         }
         data.global.num_lights += 1
     }
@@ -189,13 +211,8 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_cent
                 log.panicf("gather_lights: %v has a Spot_Light that casts shadows, but its outer angle (%v radians) is over MAX_SHADOW_OUTER_ANGLE",
                     entity, light.outer_angle)
             }
-            if data.num_shadow_views >= MAX_SHADOW_VIEWS {
-                log.panicf("gather_lights: the lights need more than MAX_SHADOW_VIEWS (%d) shadow views", MAX_SHADOW_VIEWS)
-            }
-            first_shadow_view = i32(data.num_shadow_views)
-            data.shadow_views[data.num_shadow_views] = spot_view_projection(transform.position, direction,
-                light.outer_angle, light.range)
-            data.num_shadow_views += 1
+            first_shadow_view = add_shadow_view(&data, light_view_projection(transform.position, direction,
+                light.outer_angle, light.range))
         }
 
         // Maps cos(outer_angle) to 0 and cos(inner_angle) to 1.

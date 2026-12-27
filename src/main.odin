@@ -72,7 +72,7 @@ main :: proc() {
     add_component(&registry.transforms, lamp, make_transform(position = {-1, 2, 0},
         rotation = linalg.quaternion_from_euler_angles_f32(45 * math.RAD_PER_DEG, 45 * math.RAD_PER_DEG, 0, .XYZ), scale = {0.2, 0.2, 0.2}))
     add_component(&registry.renderables, lamp, Renderable{mesh = cube_mesh, material = white_unlit})
-    add_component(&registry.point_lights, lamp, Point_Light{color = {1, 1, 1}, intensity = 2, range = 5})
+    add_component(&registry.point_lights, lamp, Point_Light{color = {1, 1, 1}, intensity = 2, range = 5, casts_shadows = true})
 
     // Create a camera, input struct, and a clock--all pre-main loop necessities.
     camera := create_camera({0, 1, 6}, fov = 60 * math.RAD_PER_DEG)

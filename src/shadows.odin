@@ -23,6 +23,21 @@ SHADOW_VIEW_NEAR     :: 0.05 // objects closer to the light than this cast no sh
 // The projection breaks at 90 degrees, and gets blurry well before that.
 MAX_SHADOW_OUTER_ANGLE :: 75 * math.RAD_PER_DEG
 
+// A point light shines every way, so it takes six shadow views in a row: one for
+// each side of a cube around it. point_light_side in lighting.hlsl uses the same order.
+NUM_POINT_LIGHT_VIEWS :: 6
+
+@(rodata)
+POINT_LIGHT_VIEW_DIRECTIONS := [NUM_POINT_LIGHT_VIEWS][3]f32{
+    {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1},
+}
+
+// Six 90 degree views would see everything exactly once. But near a view's edge, a
+// lookup reads a few texels past it (see SHADOW_OFFSET_TEXELS and the 5x5 average in
+// lighting.hlsl), which left bright lines where two views meet. So each view is wider
+// by this many texels on every side.
+POINT_LIGHT_VIEW_MARGIN :: 8
+
 Shadow_Maps :: struct {
     sun_texture:  ^sdl.GPUTexture,
     view_texture: ^sdl.GPUTexture, // an array: layer i belongs to shadow view i
@@ -92,12 +107,19 @@ view_up :: proc(direction: [3]f32) -> [3]f32 {
     return WORLD_UP if abs(direction.y) < 0.99 else [3]f32{0, 0, -1}
 }
 
-// World space to a spot light's shadow map: a pyramid just wide enough to hold the
-// light's cone. direction must be normalized.
-spot_view_projection :: proc(position, direction: [3]f32, outer_angle, range: f32) -> matrix[4,4]f32 {
-    // outer_angle is center to edge, and a field of view is edge to edge.
+// Center to edge, for light_view_projection: 45 degrees, plus the margin.
+point_light_view_angle :: proc() -> f32 {
+    return math.atan(f32(SHADOW_VIEW_MAP_SIZE) / (SHADOW_VIEW_MAP_SIZE - 2 * POINT_LIGHT_VIEW_MARGIN))
+}
+
+// World space to a shadow view's map, seen from a point or spot light (the sun has
+// sun_view_projection): a pyramid from the light's position to its range. angle is
+// from the center to the edge, like a spot light's outer_angle. direction must be
+// normalized.
+light_view_projection :: proc(position, direction: [3]f32, angle, range: f32) -> matrix[4,4]f32 {
+    // A field of view is edge to edge.
     // max and min: a very narrow cone or very short range still gives a valid projection.
-    fov  := 2 * max(outer_angle, 1 * math.RAD_PER_DEG)
+    fov  := 2 * max(angle, 1 * math.RAD_PER_DEG)
     near := min(SHADOW_VIEW_NEAR, range / 2)
 
     projection := perspective(fov, 1, near, range) // nothing past range is lit, so nothing there needs a shadow

@@ -262,6 +262,8 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         imgui.SeparatorText("Point_Light")
         imgui.PushID("Point_Light")
         edit_light_basics(&light.color, &light.intensity, &light.range)
+        no_views: cstring = "Not enough shadow views left (it needs 6)" if shadow_views_in_use(registry) + NUM_POINT_LIGHT_VIEWS > MAX_SHADOW_VIEWS else nil
+        edit_casts_shadows(&light.casts_shadows, no_views)
         if imgui.Button("Remove") do remove_component(&registry.point_lights, entity)
         imgui.PopID()
     }
@@ -270,7 +272,10 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         imgui.PushID("Spot_Light")
         edit_light_basics(&light.color, &light.intensity, &light.range)
         edit_spot_angles(light)
-        edit_spot_shadows(light, shadow_views_in_use(registry))
+        reason: cstring
+        if light.outer_angle > MAX_SHADOW_OUTER_ANGLE         do reason = "The outer angle is too wide (at most 75 degrees)"
+        if shadow_views_in_use(registry) >= MAX_SHADOW_VIEWS do reason = "No shadow views left"
+        edit_casts_shadows(&light.casts_shadows, reason)
         if imgui.Button("Remove") do remove_component(&registry.spot_lights, entity)
         imgui.PopID()
     }
@@ -317,6 +322,9 @@ add_component_buttons :: proc(r: ^Renderer, registry: ^Registry, entity: Entity)
 shadow_views_in_use :: proc(registry: ^Registry) -> (num_views: int) {
     for light in registry.spot_lights.components {
         if light.casts_shadows do num_views += 1
+    }
+    for light in registry.point_lights.components {
+        if light.casts_shadows do num_views += NUM_POINT_LIGHT_VIEWS
     }
     return
 }
@@ -513,16 +521,13 @@ edit_spot_angles :: proc(light: ^Spot_Light) {
     }
 }
 
-// gather_lights panics if the cone is too wide for shadows, or if there are too many shadow views.
+// reason is why it can't be turned on right now (gather_lights would panic), or nil.
+// Turning it off always works.
 @(private="file")
-edit_spot_shadows :: proc(light: ^Spot_Light, num_shadow_views: int) {
-    reason: cstring
-    if !light.casts_shadows { // turning it off always works
-        if light.outer_angle > MAX_SHADOW_OUTER_ANGLE do reason = "The outer angle is too wide (at most 75 degrees)"
-        if num_shadow_views >= MAX_SHADOW_VIEWS       do reason = "MAX_SHADOW_VIEWS reached"
-    }
+edit_casts_shadows :: proc(casts_shadows: ^bool, reason: cstring) {
+    reason := nil if casts_shadows^ else reason
     imgui.BeginDisabled(reason != nil)
-    imgui.Checkbox("Casts shadows", &light.casts_shadows)
+    imgui.Checkbox("Casts shadows", casts_shadows)
     imgui.EndDisabled()
     if reason != nil do imgui.SetItemTooltipUnformatted(reason)
 }

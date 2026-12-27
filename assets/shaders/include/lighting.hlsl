@@ -145,6 +145,16 @@ float shadow_view_visibility(uint view, float3 world_position, float3 normal) {
     return total_visibility / 25.0;
 }
 
+// Which of a point light's six shadow views sees this direction (from the light to a
+// point): the side of a cube around the light that it passes through, which is the
+// axis it goes along the most. Same order as POINT_LIGHT_VIEW_DIRECTIONS in shadows.odin.
+uint point_light_side(float3 direction) {
+    float3 size = abs(direction);
+    if (size.x >= size.y && size.x >= size.z) return direction.x > 0.0 ? 0 : 1;
+    if (size.y >= size.z)                     return direction.y > 0.0 ? 2 : 3;
+    return direction.z > 0.0 ? 4 : 5;
+}
+
 // All the light leaving the surface toward the camera.
 float3 shade_surface(Surface surface) {
     float3 to_camera = normalize(frame_fs.camera_position - surface.position);
@@ -162,7 +172,9 @@ float3 shade_surface(Surface surface) {
         float3 to_light = offset / distance;
         float3 arriving = lights[i].color * light_falloff(distance, lights[i].range) * light_cone(lights[i], to_light);
         if (lights[i].first_shadow_view >= 0) {
-            arriving *= shadow_view_visibility(lights[i].first_shadow_view, surface.position, surface.normal);
+            uint view = lights[i].first_shadow_view;
+            if (lights[i].cone_scale == 0.0) view += point_light_side(-to_light); // a point light
+            arriving *= shadow_view_visibility(view, surface.position, surface.normal);
         }
         color += shade_light(surface, to_camera, to_light, arriving);
     }
