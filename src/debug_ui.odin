@@ -150,7 +150,11 @@ COLOR_FLAGS :: imgui.ColorEditFlags{.Float}
 @(private="file")
 scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     fps := imgui.GetIO().Framerate // averaged over the last 60 frames
+    imgui.AlignTextToFramePadding() // line the text up with the checkbox
     ui_text("%.2f ms per frame (%.0f fps)", 1000 / fps, fps)
+    imgui.SameLine(imgui.GetFontSize() * 18) // a fixed place, or it would move as the numbers change
+    vsync := r.vsync
+    if imgui.Checkbox("V-sync", &vsync) do set_vsync(r, vsync)
 
     num_lights := len(registry.point_lights.components) + len(registry.spot_lights.components)
     ui_text("%d of %d lights", num_lights, MAX_LIGHTS)

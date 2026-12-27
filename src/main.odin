@@ -21,7 +21,9 @@ main :: proc() {
     context.logger = log.create_console_logger()
 
     // Initialize renderer
-    renderer := init_renderer("Archon", debug_mode = true)
+    // debug_mode is Vulkan's validation: it catches mistakes, but slows every call down.
+    // ODIN_DEBUG is false in ./run.sh --release.
+    renderer := init_renderer("Archon", debug_mode = ODIN_DEBUG)
     defer shutdown_renderer(&renderer)
 
     init_debug_ui(&renderer)

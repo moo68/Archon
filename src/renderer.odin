@@ -57,6 +57,7 @@ Renderer :: struct {
     default_sampler: ^sdl.GPUSampler,  // used for every texture
     white_texture:   Texture_Handle,   // 1x1 white, for materials without a texture (e.g. glTF base color only)
     show_wireframe:  bool,             // global debug toggle (F1)
+    vsync:           bool,             // read-only: change it with set_vsync
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
 
     // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
@@ -92,9 +93,7 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     if !sdl.WindowSupportsGPUSwapchainComposition(r.device, r.window, .SDR_LINEAR) {
         log.panicf("GPU does not support an sRGB (SDR_LINEAR) swapchain!")
     }
-    if !sdl.SetGPUSwapchainParameters(r.device, r.window, .SDR_LINEAR, .VSYNC) {
-        log.panicf("Failed to set swapchain parameters! %s", sdl.GetError())
-    }
+    set_vsync(&r, true)
 
     r.color_format = sdl.GetGPUSwapchainTextureFormat(r.device, r.window)
 
@@ -130,6 +129,26 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     r.white_texture = Texture_Handle(len(r.textures) - 1)
 
     return
+}
+
+// With vsync, frames wait for the display, so there's no tearing, and the frame rate
+// can't go above its refresh rate. Without it, frames are shown as soon as they're
+// done. Stays on if the display doesn't support turning it off.
+set_vsync :: proc(r: ^Renderer, enabled: bool) {
+    mode := sdl.GPUPresentMode.VSYNC // the only one that's always supported
+    if !enabled {
+        // MAILBOX has no frame rate limit either, but only ever shows whole frames
+        if sdl.WindowSupportsGPUPresentMode(r.device, r.window, .IMMEDIATE) {
+            mode = .IMMEDIATE
+        } else if sdl.WindowSupportsGPUPresentMode(r.device, r.window, .MAILBOX) {
+            mode = .MAILBOX
+        }
+    }
+    // SDR_LINEAR: shaders output linear colors, and the swapchain converts them to sRGB
+    if !sdl.SetGPUSwapchainParameters(r.device, r.window, .SDR_LINEAR, mode) {
+        log.panicf("Failed to set swapchain parameters! %s", sdl.GetError())
+    }
+    r.vsync = mode == .VSYNC
 }
 
 // Releases everything in reverse order of creation; the device and window go last.

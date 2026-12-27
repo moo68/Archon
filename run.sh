@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 # Compiles shaders + code into build/, then runs the binary.
-# Usage: ./run.sh            build and run
-#        ./run.sh --build    build only
+# Usage: ./run.sh              build and run
+#        ./run.sh --build      build only
+#        ./run.sh --release    optimized, without Vulkan's validation checks: for
+#                              measuring speed. Can be combined with --build
 set -euo pipefail
+
+build_only=0
+odin_flags=(-debug) # also turns on validation: see ODIN_DEBUG in main.odin
+for arg in "$@"; do
+    case "$arg" in
+        --build)   build_only=1 ;;
+        --release) odin_flags=(-o:speed) ;;
+        *) echo "error: unknown option $arg (expected --build or --release)" >&2; exit 1 ;;
+    esac
+done
 
 cd "$(dirname "$0")"
 
@@ -45,10 +57,10 @@ for shader in "$SHADER_SRC_DIR"/*.hlsl; do
 done
 
 # Code
-echo "odin    $SRC_DIR -> $BIN"
-odin build "$SRC_DIR" -out:"$BIN" -debug -strict-style
+echo "odin    $SRC_DIR -> $BIN (${odin_flags[*]})"
+odin build "$SRC_DIR" -out:"$BIN" "${odin_flags[@]}" -strict-style
 
-if [[ "${1:-}" == "--build" ]]; then
+if (( build_only )); then
     exit 0
 fi
 
