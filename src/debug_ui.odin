@@ -27,7 +27,7 @@ selected_entity: Maybe(Entity)
 selected_material: Material_Handle
 
 @(private="file")
-scroll_to_selected: bool // set when an entity is created, since it's added at the end of the list
+scroll_to_selected: bool // set when an entity is created or copied, since it's added at the end of the list
 
 // The selected entity's rotation in degrees, as shown in the UI. Many angles
 // describe the same rotation, so converting from the quaternion every frame
@@ -197,18 +197,32 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
 @(private="file")
 SPAWN_DISTANCE :: 3.0
 
-// A list of every entity, then the selected one: an editor for each component it
+// Buttons, a list of every entity, then the selected one: an editor for each component it
 // has, and a button for each one it doesn't.
 //
 // Pointers from get_component go bad when that set changes, so each component is
 // looked up, edited and possibly removed before moving on to the next.
 @(private="file")
 entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
-    if imgui.Button("New entity") {
+    if imgui.Button("Create entity") {
         entity := add_entity(registry)
         add_component(&registry.transforms, entity, make_transform(position = cam.position + cam.forward * SPAWN_DISTANCE))
         selected_entity    = entity
         scroll_to_selected = true
+    }
+
+    source, has_source := selected_entity.?
+    no_source: cstring = nil if has_source && is_alive(registry, source) else "Select an entity first"
+
+    imgui.SameLine()
+    if button_unless("Copy entity", no_source if no_source != nil else cannot_copy_reason(registry, source)) {
+        selected_entity    = copy_entity(registry, source)
+        scroll_to_selected = true
+    }
+    imgui.SameLine()
+    if button_unless("Delete entity", no_source) {
+        delete_entity(registry, source)
+        selected_entity = nil
     }
 
     if imgui.BeginChild("Entity list", {0, imgui.GetTextLineHeightWithSpacing() * 10}, {.Borders, .ResizeY}) {
@@ -236,11 +250,6 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
     // and component needs its own id (several have a "Color")
     imgui.PushIDInt(i32(entity.index))
     defer imgui.PopID()
-
-    if imgui.Button("Delete entity") {
-        delete_entity(registry, entity)
-        return
-    }
 
     if transform := get_component(&registry.transforms, entity); transform != nil {
         imgui.SeparatorText("Transform")
@@ -291,6 +300,44 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         return
     }
     add_component_buttons(r, registry, entity)
+}
+
+// A new entity with a copy of every component, in the same place as the original.
+// Check cannot_copy_reason first. Every component type needs a line here.
+@(private="file")
+copy_entity :: proc(registry: ^Registry, source: Entity) -> Entity {
+    copy_component :: proc(set: ^Sparse_Set($T), source, target: Entity) {
+        component := get_component(set, source)
+        if component == nil do return
+        value := component^ // adding can move the set's memory, which the pointer points into
+        add_component(set, target, value)
+    }
+
+    target := add_entity(registry)
+    copy_component(&registry.transforms,   source, target)
+    copy_component(&registry.renderables,  source, target)
+    copy_component(&registry.point_lights, source, target)
+    copy_component(&registry.spot_lights,  source, target)
+    return target
+}
+
+// Why a copy of this entity would make gather_lights panic, or nil if it wouldn't.
+@(private="file")
+cannot_copy_reason :: proc(registry: ^Registry, entity: Entity) -> cstring {
+    num_lights := len(registry.point_lights.components) + len(registry.spot_lights.components)
+    num_views  := shadow_views_in_use(registry)
+
+    if light := get_component(&registry.point_lights, entity); light != nil {
+        num_lights += 1
+        if light.casts_shadows do num_views += NUM_POINT_LIGHT_VIEWS
+    }
+    if light := get_component(&registry.spot_lights, entity); light != nil {
+        num_lights += 1
+        if light.casts_shadows do num_views += 1
+    }
+    if num_lights > MAX_LIGHTS      do return "MAX_LIGHTS reached"
+    if num_views > MAX_SHADOW_VIEWS do return "Not enough shadow views left: turn off its shadows first"
+    return nil
 }
 
 // One button for each component the entity doesn't have. It must have a Transform.
