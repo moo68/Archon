@@ -1,4 +1,5 @@
-// Shared by every shader. Included, never compiled on its own (run.sh only
+// Shared by every shader that draws objects (full-screen passes don't use it, and have
+// their own texture slots: see post.odin). Included, never compiled on its own (run.sh only
 // compiles the .hlsl files directly in assets/shaders/).
 //
 // SDL GPU register spaces (fixed; every shader must follow them):

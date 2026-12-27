@@ -142,12 +142,14 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
         vertex_stage   = vert_stage,
         fragment_stage = frag_stage,
         attributes     = attributes,
+        color_format   = HDR_FORMAT,
         double_sided   = double_sided,
     })
     shader.wireframe_pipeline = create_pipeline(r, {
         vertex_stage   = vert_stage,
         fragment_stage = frag_stage,
         attributes     = attributes,
+        color_format   = HDR_FORMAT,
         double_sided   = double_sided,
         wireframe      = true,
     })

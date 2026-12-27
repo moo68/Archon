@@ -46,9 +46,9 @@ Shadow_Maps :: struct {
 }
 
 create_shadow_maps :: proc(r: ^Renderer) -> (shadow_maps: Shadow_Maps) {
-    shadow_maps.sun_texture = create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
+    shadow_maps.sun_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
         SUN_MAP_SIZE, SUN_MAP_SIZE)
-    shadow_maps.view_texture = create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
+    shadow_maps.view_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
         SHADOW_VIEW_MAP_SIZE, SHADOW_VIEW_MAP_SIZE, MAX_SHADOW_VIEWS)
 
     vert_path : cstring = "shaders/shadow_map.vert.spv"

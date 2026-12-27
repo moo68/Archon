@@ -25,9 +25,16 @@ Object_Uniforms :: struct {
 Pipeline_Desc :: struct {
     vertex_stage, fragment_stage: ^sdl.GPUShader,
     attributes:              Vertex_Attributes, // one vertex buffer slot per attribute, in enum order
-    wireframe, double_sided, depth_only: bool,
+    color_format:            sdl.GPUTextureFormat, // of the texture it draws into; unused if depth_only
+    wireframe, double_sided: bool,
+    depth_only:              bool, // draws no color (shadow maps)
+    no_depth:                bool, // doesn't test or write depth (full-screen passes)
     depth_bias_slope: f32,
 }
+
+// The scene is drawn in this format: 16-bit floats, so colors can go far above 1 (HDR,
+// high dynamic range). render_tonemap turns them into something a screen can show.
+HDR_FORMAT :: sdl.GPUTextureFormat.R16G16B16A16_FLOAT
 
 NEAR_PLANE :: 0.1
 FAR_PLANE  :: 100.0
@@ -39,6 +46,7 @@ FAR_PLANE  :: 100.0
 // changes every frame, so it's acquired per frame instead of stored here.
 // Examples of future additons: MSAA, G-buffer, SSAO.
 Render_Targets :: struct {
+    hdr_texture:   ^sdl.GPUTexture, // the scene, in HDR_FORMAT
     depth_texture: ^sdl.GPUTexture,
     width, height: u32,
 }
@@ -50,7 +58,7 @@ Renderer :: struct {
     // Core: everything else is created from these
     window:       ^sdl.Window,
     device:       ^sdl.GPUDevice,
-    color_format: sdl.GPUTextureFormat,
+    color_format: sdl.GPUTextureFormat, // of the swapchain (the screen); the scene uses HDR_FORMAT
     depth_format: sdl.GPUTextureFormat,
 
     // Built on the core
@@ -58,6 +66,7 @@ Renderer :: struct {
     white_texture:   Texture_Handle,   // 1x1 white, for materials without a texture (e.g. glTF base color only)
     show_wireframe:  bool,             // global debug toggle (F1)
     vsync:           bool,             // read-only: change it with set_vsync
+    post:            Post_Process,     // what happens between the finished scene and the screen
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
 
     // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
@@ -107,6 +116,7 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
 
     r.shadow_maps   = create_shadow_maps(&r)
     r.light_buffers = create_light_buffers(r.device)
+    r.post          = create_post_process(&r)
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
@@ -170,6 +180,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
     sdl.ReleaseGPUSampler(device, r.default_sampler)
 
     sdl.ReleaseWindowFromGPUDevice(device, r.window)
+    destroy_post_process(device, r.post)
     destroy_light_buffers(device, r.light_buffers)
     destroy_shadow_maps(device, r.shadow_maps)
     sdl.DestroyGPUDevice(device)
@@ -204,9 +215,9 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         render_shadow_maps(command_buffer, r, lights, transforms, renderables)
 
-        // Start render pass
+        // The scene, drawn into the HDR texture
         color_target := sdl.GPUColorTargetInfo{
-            texture     = swapchain_texture,
+            texture     = r.targets.hdr_texture,
             load_op     = .CLEAR,
             clear_color = {0, 0, 0, 1},
             store_op    = .STORE,
@@ -218,7 +229,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
             store_op         = .DONT_CARE,
             stencil_load_op  = .DONT_CARE,
             stencil_store_op = .DONT_CARE,
-            cycle            = true,
+            // No cycle here or above: it would keep a second copy of each texture in memory
         }
         render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, &depth_target)
 
@@ -277,6 +288,8 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         sdl.EndGPURenderPass(render_pass)
 
+        render_tonemap(command_buffer, r, swapchain_texture)
+
         render_debug_ui(command_buffer, swapchain_texture)
     }
 
@@ -293,8 +306,10 @@ perspective :: proc(fovy, aspect, near, far: f32) -> (m: matrix[4,4]f32) {
     return
 }
 
-// More than one layer makes it a texture array: separate images of the same size in one texture.
-create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, usage: sdl.GPUTextureUsageFlags,
+// A texture that a render pass draws into, unlike create_texture's, which is filled from
+// pixels. The usage says whether it holds color or depth, and .SAMPLER is added if a later
+// pass reads it. More than one layer makes it a texture array: separate images of the same size in one texture.
+create_render_target :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, usage: sdl.GPUTextureUsageFlags,
     width, height: u32, num_layers: u32 = 1) -> ^sdl.GPUTexture {
     texture := sdl.CreateGPUTexture(device, {
         type                 = .D2_ARRAY if num_layers > 1 else .D2,
@@ -305,12 +320,12 @@ create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureForma
         layer_count_or_depth = num_layers,
         num_levels           = 1,
     })
-    if texture == nil do log.panicf("Failed to create depth texture! %s", sdl.GetError())
+    if texture == nil do log.panicf("Failed to create render target! %s", sdl.GetError())
     return texture
 }
 
 create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsPipeline) {
-    color_target_description := sdl.GPUColorTargetDescription{format = r.color_format}
+    color_target_description := sdl.GPUColorTargetDescription{format = desc.color_format}
 
     // Separate streams: each attribute the shader reads gets its own buffer slot
     // (packed from 0, in enum order) and starts at offset 0 in its own buffer.
@@ -352,14 +367,14 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
             depth_bias_slope_factor = desc.depth_bias_slope,
         },
         depth_stencil_state = {
-            enable_depth_test  = true,
-            enable_depth_write = true,
+            enable_depth_test  = !desc.no_depth,
+            enable_depth_write = !desc.no_depth,
             compare_op         = .LESS,
         },
         target_info = {
             num_color_targets         = 0 if desc.depth_only else 1,
             color_target_descriptions = &color_target_description,
-            has_depth_stencil_target  = true,
+            has_depth_stencil_target  = !desc.no_depth,
             depth_stencil_format      = r.depth_format,
         },
     })
@@ -392,10 +407,12 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
     if targets.depth_texture != nil && targets.width == width && targets.height == height do return
 
     destroy_render_targets(r.device, targets^)
-    targets.depth_texture = create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height)
+    targets.hdr_texture   = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
+    targets.depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height)
     targets.width, targets.height = width, height
 }
 
 destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) {
+    if targets.hdr_texture != nil   do sdl.ReleaseGPUTexture(device, targets.hdr_texture)
     if targets.depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.depth_texture)
 }
