@@ -4,7 +4,7 @@
 //   color = base_color * (ambient + diffuse from each light)
 //         + specular * highlight from each light
 
-static const float SHADOW_NORMAL_OFFSET = 0.02; // world units
+static const float SHADOW_OFFSET_TEXELS = 3.4; // see shadow_normal_offset
 
 // Mirrors GPU_Light in lights.odin. Change both together.
 struct GPU_Light {
@@ -79,42 +79,70 @@ float light_cone(GPU_Light light, float3 to_light) {
     return cone * cone; // softer edge
 }
 
-// 1 if sunlight reaches this point, 0 if it doesn't; returns some value between 0 and 1.
-float sun_visibility(float3 world_position) {
+// How far to move a point off its surface before looking it up in a shadow map, so
+// the surface doesn't shadow itself. It must cover the texels that one lookup reads
+// (2.5 to each side), so it's a number of texels, converted to world units.
+//
+// The matrix's first row says how much the view shrinks the world horizontally: its
+// length is 2 / (width of the view) for the sun, and for a spot light, the same thing
+// at a distance of 1. A spot light's view gets wider with distance, so its texels do
+// too: w is that distance. For the sun, w is always 1.
+float shadow_normal_offset(float4x4 view_projection, float w, float map_size) {
+    float texel_size = 2.0 * w / (length(view_projection[0].xyz) * map_size); // world units
+    return SHADOW_OFFSET_TEXELS * texel_size;
+}
+
+// 1 if sunlight reaches this point, 0 if it doesn't, and in between at a shadow's edge.
+float sun_visibility(float3 world_position, float3 normal) {
+    float width, height;
+    sun_shadow_map.GetDimensions(width, height);
+    world_position += normal * shadow_normal_offset(sun_view_projection, 1.0, width);
+
     float4 sun_position = mul(sun_view_projection, float4(world_position, 1.0));
     float2 uv = sun_position.xy * float2(0.5, -0.5) + 0.5;
 
     if (any(uv < 0.0) || any(uv > 1.0) || sun_position.z > 1.0) return 1.0;
 
-    float width, height;
-    sun_shadow_map.GetDimensions(width, height);
-    float2 texel_size = 1.0 / float2(width, height);
+    // Average 5x5 comparisons, for a soft edge
+    float total_visibility = 0;
+    for (int x = -2; x <= 2; x++) {
+        for (int y = -2; y <= 2; y++) {
+            float2 coordinates = uv + float2(x, y) / width;
+            total_visibility += sun_shadow_map.SampleCmpLevelZero(sun_shadow_sampler, coordinates, sun_position.z);
+        }
+    }
+    return total_visibility / 25.0;
+}
+
+// Like sun_visibility, for one shadow view.
+float shadow_view_visibility(uint view, float3 world_position, float3 normal) {
+    float4x4 view_projection = shadow_views[view];
+
+    // The distance in front of the light
+    float w = mul(view_projection, float4(world_position, 1.0)).w;
+    if (w <= 0.0) return 1.0; // behind it
+
+    float width, height, num_layers;
+    shadow_view_maps.GetDimensions(width, height, num_layers);
+    world_position += normal * shadow_normal_offset(view_projection, w, width);
+
+    // The perspective divide: dividing by w makes farther things smaller. The GPU does
+    // it by itself for SV_Position, but not here. The sun doesn't need it, since an
+    // orthographic projection always has w = 1.
+    float4 view_position = mul(view_projection, float4(world_position, 1.0));
+    float3 projected     = view_position.xyz / view_position.w;
+    float2 uv            = projected.xy * float2(0.5, -0.5) + 0.5;
+
+    if (any(uv < 0.0) || any(uv > 1.0) || projected.z > 1.0) return 1.0;
 
     float total_visibility = 0;
     for (int x = -2; x <= 2; x++) {
         for (int y = -2; y <= 2; y++) {
-            float2 coordinates = uv + float2(x, y) * texel_size;
-            total_visibility += sun_shadow_map.SampleCmpLevelZero(sun_shadow_sampler, coordinates, sun_position.z);
+            float3 coordinates = float3(uv + float2(x, y) / width, view);
+            total_visibility += shadow_view_maps.SampleCmpLevelZero(shadow_view_sampler, coordinates, projected.z);
         }
     }
-
     return total_visibility / 25.0;
-}
-
-// Like sun_visibility, for one shadow view: 1 if the view's light reaches this point, 0 if it doesn't.
-float shadow_view_visibility(uint view, float3 world_position) {
-    float4 view_position = mul(shadow_views[view], float4(world_position, 1.0));
-    if (view_position.w <= 0.0) return 1.0; // behind the light
-
-    // The perspective divide: w is the distance in front of the light, so this makes
-    // farther things smaller. The GPU does it by itself for SV_Position, but not here.
-    // The sun doesn't need it, since an orthographic projection always has w = 1.
-    float3 projected = view_position.xyz / view_position.w;
-    float2 uv        = projected.xy * float2(0.5, -0.5) + 0.5;
-
-    if (any(uv < 0.0) || any(uv > 1.0) || projected.z > 1.0) return 1.0;
-
-    return shadow_view_maps.SampleCmpLevelZero(shadow_view_sampler, float3(uv, view), projected.z);
 }
 
 // All the light leaving the surface toward the camera.
@@ -125,7 +153,7 @@ float3 shade_surface(Surface surface) {
 
     // Without a sun, the zero direction makes shade_light return 0
     color += shade_light(surface, to_camera, -sun_direction,
-        sun_color * sun_visibility(surface.position + surface.normal * SHADOW_NORMAL_OFFSET));
+        sun_color * sun_visibility(surface.position, surface.normal));
 
     for (uint i = 0; i < num_lights; i++) {
         float3 offset   = lights[i].position - surface.position;
@@ -133,7 +161,7 @@ float3 shade_surface(Surface surface) {
         float3 to_light = offset / distance;
         float3 arriving = lights[i].color * light_falloff(distance, lights[i].range) * light_cone(lights[i], to_light);
         if (lights[i].first_shadow_view >= 0) {
-            arriving *= shadow_view_visibility(lights[i].first_shadow_view, surface.position);
+            arriving *= shadow_view_visibility(lights[i].first_shadow_view, surface.position, surface.normal);
         }
         color += shade_light(surface, to_camera, to_light, arriving);
     }
