@@ -128,25 +128,42 @@ sun_view_projection :: proc(direction, center: [3]f32) -> matrix[4,4]f32 {
     return sun_projection * sun_view
 }
 
-render_shadow_map :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, sun_direction: [3]f32,
-    sun_view_projection: matrix[4,4]f32, transforms: ^Sparse_Set(Transform),
-    renderables: ^Sparse_Set(Renderable)) {
+// Draws every shadow map this frame needs: the sun's, if there is one, and one
+// layer per shadow view. Doesn't know which light a view belongs to.
+render_shadow_maps :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, lights: Light_Data,
+    transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
-    if sun_direction == {0, 0, 0} do return
+    if lights.global.sun_direction != {0, 0, 0} {
+        render_shadow_map(command_buffer, r, r.shadow_maps.sun_texture, 0, lights.global.sun_view_projection,
+            transforms, renderables)
+    }
+    for i in 0..<lights.num_shadow_views {
+        render_shadow_map(command_buffer, r, r.shadow_maps.view_texture, i, lights.shadow_views[i],
+            transforms, renderables)
+    }
+}
+
+// Draws the depth of every renderable into one layer of texture, as seen through
+// view_projection. One render pass.
+render_shadow_map :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, texture: ^sdl.GPUTexture, layer: u32,
+    view_projection: matrix[4,4]f32, transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
     depth_target := sdl.GPUDepthStencilTargetInfo{
-        texture          = r.shadow_maps.sun_texture,
+        texture          = texture,
+        layer            = u8(layer),
         clear_depth      = 1.0,
         load_op          = .CLEAR,
         store_op         = .STORE,
         stencil_load_op  = .DONT_CARE,
         stencil_store_op = .DONT_CARE,
-        cycle            = false, // true would keep a second copy of the texture in memory, for overlapping frames
+        // Never true: it would replace the whole texture, losing the layers already
+        // drawn this frame. It would also keep a second copy of it in memory.
+        cycle            = false,
     }
     render_pass := sdl.BeginGPURenderPass(command_buffer, nil, 0, &depth_target)
 
     frame := Frame_Uniforms{
-        view_projection = sun_view_projection,
+        view_projection = view_projection,
     }
     sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
 

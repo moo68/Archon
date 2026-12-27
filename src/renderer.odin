@@ -183,8 +183,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         upload_light_buffers(command_buffer, r.device, r.light_buffers, lights)
 
-        // Shadow map
-        render_shadow_map(command_buffer, r, lights.global.sun_direction, lights.global.sun_view_projection, transforms, renderables)
+        render_shadow_maps(command_buffer, r, lights, transforms, renderables)
 
         // Start render pass
         color_target := sdl.GPUColorTargetInfo{
