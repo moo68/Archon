@@ -1,14 +1,18 @@
-// Engine shader: the last step of a frame. Turns the HDR image into the colors that go
-// to the screen, which can only show 0 to 1. Post-processing shaders don't include
+// Engine shader: the last step of a frame. Mixes in the bloom, then turns the HDR image
+// into the colors that go to the screen, which can only show 0 to 1. Post-processing shaders don't include
 // common.hlsl, and have their own texture and uniform slots.
 
 Texture2D    scene_texture : register(t0, space2);
 SamplerState scene_sampler : register(s0, space2);
+Texture2D    bloom_texture : register(t1, space2); // the largest of bloom_textures: every level added up
+SamplerState bloom_sampler : register(s1, space2);
 
 // Matches Tonemap_Uniforms in post.odin.
 cbuffer Tonemap_Uniforms : register(b0, space3) {
     float exposure;
     uint  curve;
+    float bloom_strength; // 0: only the scene, 1: only the bloom
+    float bloom_levels;
 };
 
 // Match Tonemap_Curve in post.odin.
@@ -45,7 +49,9 @@ float3 khronos_neutral(float3 color) {
 }
 
 float4 fragment_main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
-    float3 color = scene_texture.Sample(scene_sampler, uv).rgb * exposure;
+    float3 scene = scene_texture.Sample(scene_sampler, uv).rgb;
+    float3 bloom = bloom_texture.Sample(bloom_sampler, uv).rgb / bloom_levels; // the sum becomes an average
+    float3 color = lerp(scene, bloom, bloom_strength) * exposure;
 
     if (curve == CURVE_REINHARD)             color = reinhard(color);
     else if (curve == CURVE_KHRONOS_NEUTRAL) color = khronos_neutral(color);

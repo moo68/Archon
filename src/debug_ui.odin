@@ -169,6 +169,7 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
 
     imgui.Checkbox("Wireframe (F1)", &r.show_wireframe)
     imgui.ColorEdit3("Ambient light", &r.ambient_light, COLOR_FLAGS)
+    imgui.DragFloat("Bloom strength", &r.bloom_strength, 0.002, 0, 1, flags = imgui.SliderFlags_AlwaysClamp)
     imgui.DragFloat("Exposure", &r.exposure, 0.01, 0, 20, flags = imgui.SliderFlags_AlwaysClamp)
     if imgui.BeginCombo("Tonemapping", TONEMAP_CURVE_LABEL[r.tonemap_curve]) {
         for label, curve in TONEMAP_CURVE_LABEL {

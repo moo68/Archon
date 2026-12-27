@@ -30,6 +30,7 @@ Pipeline_Desc :: struct {
     wireframe, double_sided: bool,
     depth_only:              bool, // draws no color (shadow maps)
     no_depth:                bool, // doesn't test or write depth (full-screen passes)
+    additive:                bool, // adds its color to what's in the target, instead of replacing it
     depth_bias_slope: f32,
 }
 
@@ -57,7 +58,12 @@ Render_Targets :: struct {
     msaa_depth_texture: ^sdl.GPUTexture,
 
     scene_texture: ^sdl.GPUTexture, // the finished scene, in HDR_FORMAT: the average of msaa_color_texture's samples
-    width, height: u32,
+
+    // Blurred copies of the scene, in HDR_FORMAT. The first is half the scene's size, and
+    // each one after it is half the size of the one before (see render_bloom).
+    bloom_textures: [BLOOM_LEVELS]^sdl.GPUTexture,
+
+    width, height: u32, // of the screen
 }
 
 // Lifetime: the whole program. Created by init_renderer, freed by shutdown_renderer.
@@ -75,6 +81,7 @@ Renderer :: struct {
     white_texture:   Texture_Handle,   // 1x1 white, for materials without a texture (e.g. glTF base color only)
     show_wireframe:  bool,             // global debug toggle (F1)
     vsync:           bool,             // read-only: change it with set_vsync
+    bloom_strength:  f32,              // how much of the light spreads out as a glow, 0 to 1. 0 skips the work
     exposure:        f32,              // the scene's brightness is multiplied by this, like a camera's exposure
     tonemap_curve:   Tonemap_Curve,    // how colors too bright for the screen are made to fit
     post:            Post_Process,     // what happens between the finished scene and the screen
@@ -132,9 +139,10 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
 
     r.shadow_maps   = create_shadow_maps(&r)
     r.light_buffers = create_light_buffers(r.device)
-    r.post          = create_post_process(&r)
-    r.exposure      = 1
-    r.tonemap_curve = .Khronos_Neutral
+    r.post           = create_post_process(&r)
+    r.bloom_strength = 0.05
+    r.exposure       = 1
+    r.tonemap_curve  = .Khronos_Neutral
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
@@ -308,6 +316,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         sdl.EndGPURenderPass(render_pass)
 
+        if r.bloom_strength > 0 do render_bloom(command_buffer, r)
         render_tonemap(command_buffer, r, swapchain_texture)
 
         render_debug_ui(command_buffer, swapchain_texture)
@@ -347,6 +356,18 @@ create_render_target :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureForma
 
 create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsPipeline) {
     color_target_description := sdl.GPUColorTargetDescription{format = desc.color_format}
+    if desc.additive {
+        // The new color times 1, plus the target's color times 1
+        color_target_description.blend_state = {
+            enable_blend          = true,
+            src_color_blendfactor = .ONE,
+            dst_color_blendfactor = .ONE,
+            color_blend_op        = .ADD,
+            src_alpha_blendfactor = .ONE,
+            dst_alpha_blendfactor = .ZERO,
+            alpha_blend_op        = .ADD,
+        }
+    }
 
     // Separate streams: each attribute the shader reads gets its own buffer slot
     // (packed from 0, in enum order) and starts at offset 0 in its own buffer.
@@ -434,6 +455,10 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
     targets.msaa_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height,
         sample_count = SCENE_SAMPLE_COUNT)
     targets.scene_texture = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
+    for &texture, i in targets.bloom_textures {
+        shift := uint(i + 1) // each one halves the size once more, but never below 1 pixel
+        texture = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET, .SAMPLER}, max(width >> shift, 1), max(height >> shift, 1))
+    }
     targets.width, targets.height = width, height
 }
 
@@ -441,4 +466,7 @@ destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) 
     if targets.msaa_color_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_color_texture)
     if targets.msaa_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_depth_texture)
     if targets.scene_texture != nil      do sdl.ReleaseGPUTexture(device, targets.scene_texture)
+    for texture in targets.bloom_textures {
+        if texture != nil do sdl.ReleaseGPUTexture(device, texture)
+    }
 }

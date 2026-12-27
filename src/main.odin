@@ -52,6 +52,7 @@ main :: proc() {
     face_lit    := add_material(&renderer, lit, {face_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
     missing_lit := add_material(&renderer, lit, {missing_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
     white_unlit := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = 1})
+    lamp_unlit  := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = {5, 5, 5, 1}}) // far above 1, so it glows
     face_unlit  := add_material(&renderer, unlit, {face_texture}, Unlit_Params{base_color = 1})
     checkerboard_lit := add_material(&renderer, lit, {checkerboard_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
 
@@ -73,7 +74,7 @@ main :: proc() {
     lamp := add_entity(&registry) 
     add_component(&registry.transforms, lamp, make_transform(position = {-1, 2, 0},
         rotation = linalg.quaternion_from_euler_angles_f32(45 * math.RAD_PER_DEG, 45 * math.RAD_PER_DEG, 0, .XYZ), scale = {0.2, 0.2, 0.2}))
-    add_component(&registry.renderables, lamp, Renderable{mesh = cube_mesh, material = white_unlit})
+    add_component(&registry.renderables, lamp, Renderable{mesh = cube_mesh, material = lamp_unlit})
     add_component(&registry.point_lights, lamp, Point_Light{color = {1, 1, 1}, intensity = 2, range = 5, casts_shadows = true})
 
     // Create a camera, input struct, and a clock--all pre-main loop necessities.
