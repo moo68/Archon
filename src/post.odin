@@ -82,7 +82,7 @@ render_tonemap :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, targ
     render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, nil)
     sdl.BindGPUGraphicsPipeline(render_pass, r.post.tonemap_pipeline)
 
-    binding := sdl.GPUTextureSamplerBinding{texture = r.targets.hdr_texture, sampler = r.post.sampler}
+    binding := sdl.GPUTextureSamplerBinding{texture = r.targets.scene_texture, sampler = r.post.sampler}
     sdl.BindGPUFragmentSamplers(render_pass, 0, &binding, 1)
 
     uniforms := Tonemap_Uniforms{exposure = r.exposure, curve = r.tonemap_curve}

@@ -26,6 +26,7 @@ Pipeline_Desc :: struct {
     vertex_stage, fragment_stage: ^sdl.GPUShader,
     attributes:              Vertex_Attributes, // one vertex buffer slot per attribute, in enum order
     color_format:            sdl.GPUTextureFormat, // of the texture it draws into; unused if depth_only
+    sample_count:            sdl.GPUSampleCount,   // must match the textures it draws into; 1 if left out
     wireframe, double_sided: bool,
     depth_only:              bool, // draws no color (shadow maps)
     no_depth:                bool, // doesn't test or write depth (full-screen passes)
@@ -36,6 +37,10 @@ Pipeline_Desc :: struct {
 // high dynamic range). render_tonemap turns them into something a screen can show.
 HDR_FORMAT :: sdl.GPUTextureFormat.R16G16B16A16_FLOAT
 
+// MSAA: the scene is drawn with 4 samples per pixel, which are averaged into one when its
+// pass ends, so the edges of triangles look smooth. Nothing else is multisampled.
+SCENE_SAMPLE_COUNT :: sdl.GPUSampleCount._4
+
 NEAR_PLANE :: 0.1
 FAR_PLANE  :: 100.0
 
@@ -44,10 +49,14 @@ FAR_PLANE  :: 100.0
 // Fixed-size textures (e.g. shadow maps) do NOT belong here.
 // The swapchain texture is also a render target, but SDL owns it and it
 // changes every frame, so it's acquired per frame instead of stored here.
-// Examples of future additons: MSAA, G-buffer, SSAO.
+// Examples of future additons: G-buffer, SSAO.
 Render_Targets :: struct {
-    hdr_texture:   ^sdl.GPUTexture, // the scene, in HDR_FORMAT
-    depth_texture: ^sdl.GPUTexture,
+    // The scene is drawn into these two, with SCENE_SAMPLE_COUNT samples per pixel. They're
+    // only needed during its pass: shaders can't read multisampled textures.
+    msaa_color_texture: ^sdl.GPUTexture, // in HDR_FORMAT
+    msaa_depth_texture: ^sdl.GPUTexture,
+
+    scene_texture: ^sdl.GPUTexture, // the finished scene, in HDR_FORMAT: the average of msaa_color_texture's samples
     width, height: u32,
 }
 
@@ -114,6 +123,11 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
         r.depth_format = .D24_UNORM
     } else {
         r.depth_format = .D16_UNORM
+    }
+
+    if !sdl.GPUTextureSupportsSampleCount(r.device, HDR_FORMAT, SCENE_SAMPLE_COUNT) ||
+        !sdl.GPUTextureSupportsSampleCount(r.device, r.depth_format, SCENE_SAMPLE_COUNT) {
+        log.panicf("GPU does not support SCENE_SAMPLE_COUNT (%v) samples per pixel!", SCENE_SAMPLE_COUNT)
     }
 
     r.shadow_maps   = create_shadow_maps(&r)
@@ -219,15 +233,17 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         render_shadow_maps(command_buffer, r, lights, transforms, renderables)
 
-        // The scene, drawn into the HDR texture
+        // The scene, drawn with several samples per pixel. When the pass ends, RESOLVE
+        // averages them into scene_texture, and the samples are thrown away.
         color_target := sdl.GPUColorTargetInfo{
-            texture     = r.targets.hdr_texture,
-            load_op     = .CLEAR,
-            clear_color = {0, 0, 0, 1},
-            store_op    = .STORE,
+            texture         = r.targets.msaa_color_texture,
+            load_op         = .CLEAR,
+            clear_color     = {0, 0, 0, 1},
+            store_op        = .RESOLVE,
+            resolve_texture = r.targets.scene_texture,
         }
         depth_target := sdl.GPUDepthStencilTargetInfo{
-            texture          = r.targets.depth_texture,
+            texture          = r.targets.msaa_depth_texture,
             clear_depth      = 1.0,
             load_op          = .CLEAR,
             store_op         = .DONT_CARE,
@@ -314,7 +330,7 @@ perspective :: proc(fovy, aspect, near, far: f32) -> (m: matrix[4,4]f32) {
 // pixels. The usage says whether it holds color or depth, and .SAMPLER is added if a later
 // pass reads it. More than one layer makes it a texture array: separate images of the same size in one texture.
 create_render_target :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, usage: sdl.GPUTextureUsageFlags,
-    width, height: u32, num_layers: u32 = 1) -> ^sdl.GPUTexture {
+    width, height: u32, num_layers: u32 = 1, sample_count := sdl.GPUSampleCount._1) -> ^sdl.GPUTexture {
     texture := sdl.CreateGPUTexture(device, {
         type                 = .D2_ARRAY if num_layers > 1 else .D2,
         format               = format,
@@ -323,6 +339,7 @@ create_render_target :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureForma
         height               = height,
         layer_count_or_depth = num_layers,
         num_levels           = 1,
+        sample_count         = sample_count,
     })
     if texture == nil do log.panicf("Failed to create render target! %s", sdl.GetError())
     return texture
@@ -370,6 +387,7 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
             enable_depth_bias = desc.depth_bias_slope != 0,
             depth_bias_slope_factor = desc.depth_bias_slope,
         },
+        multisample_state = {sample_count = desc.sample_count},
         depth_stencil_state = {
             enable_depth_test  = !desc.no_depth,
             enable_depth_write = !desc.no_depth,
@@ -408,15 +426,19 @@ draw_mesh :: proc(render_pass: ^sdl.GPURenderPass, mesh: Mesh, attributes: Verte
 // Makes r.targets match the given size. Safe to call every frame: does nothing if the size hasn't changed.
 ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
     targets := &r.targets
-    if targets.depth_texture != nil && targets.width == width && targets.height == height do return
+    if targets.scene_texture != nil && targets.width == width && targets.height == height do return
 
     destroy_render_targets(r.device, targets^)
-    targets.hdr_texture   = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
-    targets.depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height)
+    targets.msaa_color_texture = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET}, width, height,
+        sample_count = SCENE_SAMPLE_COUNT)
+    targets.msaa_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height,
+        sample_count = SCENE_SAMPLE_COUNT)
+    targets.scene_texture = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
     targets.width, targets.height = width, height
 }
 
 destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) {
-    if targets.hdr_texture != nil   do sdl.ReleaseGPUTexture(device, targets.hdr_texture)
-    if targets.depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.depth_texture)
+    if targets.msaa_color_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_color_texture)
+    if targets.msaa_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_depth_texture)
+    if targets.scene_texture != nil      do sdl.ReleaseGPUTexture(device, targets.scene_texture)
 }

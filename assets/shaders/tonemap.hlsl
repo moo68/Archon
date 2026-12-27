@@ -2,8 +2,8 @@
 // to the screen, which can only show 0 to 1. Post-processing shaders don't include
 // common.hlsl, and have their own texture and uniform slots.
 
-Texture2D    hdr_texture : register(t0, space2);
-SamplerState hdr_sampler : register(s0, space2);
+Texture2D    scene_texture : register(t0, space2);
+SamplerState scene_sampler : register(s0, space2);
 
 // Matches Tonemap_Uniforms in post.odin.
 cbuffer Tonemap_Uniforms : register(b0, space3) {
@@ -45,7 +45,7 @@ float3 khronos_neutral(float3 color) {
 }
 
 float4 fragment_main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
-    float3 color = hdr_texture.Sample(hdr_sampler, uv).rgb * exposure;
+    float3 color = scene_texture.Sample(scene_sampler, uv).rgb * exposure;
 
     if (curve == CURVE_REINHARD)             color = reinhard(color);
     else if (curve == CURVE_KHRONOS_NEUTRAL) color = khronos_neutral(color);
