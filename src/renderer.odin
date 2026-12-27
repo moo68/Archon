@@ -66,6 +66,8 @@ Renderer :: struct {
     white_texture:   Texture_Handle,   // 1x1 white, for materials without a texture (e.g. glTF base color only)
     show_wireframe:  bool,             // global debug toggle (F1)
     vsync:           bool,             // read-only: change it with set_vsync
+    exposure:        f32,              // the scene's brightness is multiplied by this, like a camera's exposure
+    tonemap_curve:   Tonemap_Curve,    // how colors too bright for the screen are made to fit
     post:            Post_Process,     // what happens between the finished scene and the screen
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
 
@@ -117,6 +119,8 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     r.shadow_maps   = create_shadow_maps(&r)
     r.light_buffers = create_light_buffers(r.device)
     r.post          = create_post_process(&r)
+    r.exposure      = 1
+    r.tonemap_curve = .Khronos_Neutral
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art

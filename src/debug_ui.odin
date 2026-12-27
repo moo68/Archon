@@ -147,6 +147,13 @@ render_debug_ui :: proc(command_buffer: ^sdl.GPUCommandBuffer, target: ^sdl.GPUT
 @(private="file")
 COLOR_FLAGS :: imgui.ColorEditFlags{.Float}
 
+@(private="file", rodata)
+TONEMAP_CURVE_LABEL := [Tonemap_Curve]cstring{
+    .None            = "None (cut off)",
+    .Reinhard        = "Reinhard",
+    .Khronos_Neutral = "Khronos Neutral",
+}
+
 @(private="file")
 scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     fps := imgui.GetIO().Framerate // averaged over the last 60 frames
@@ -162,6 +169,13 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
 
     imgui.Checkbox("Wireframe (F1)", &r.show_wireframe)
     imgui.ColorEdit3("Ambient light", &r.ambient_light, COLOR_FLAGS)
+    imgui.DragFloat("Exposure", &r.exposure, 0.01, 0, 20, flags = imgui.SliderFlags_AlwaysClamp)
+    if imgui.BeginCombo("Tonemapping", TONEMAP_CURVE_LABEL[r.tonemap_curve]) {
+        for label, curve in TONEMAP_CURVE_LABEL {
+            if imgui.Selectable(label, r.tonemap_curve == curve) do r.tonemap_curve = curve
+        }
+        imgui.EndCombo()
+    }
 
     imgui.SeparatorText("Sun")
     // A sun that was never set up has no direction, and gather_lights
