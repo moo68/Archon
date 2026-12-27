@@ -25,9 +25,9 @@ cbuffer Global_Light_Uniforms : register(b2, space3) {
     float3    ambient_light;
     uint      num_lights;
     float3    sun_direction; // the way the light travels; all zeros if there's no sun
-    float     _padding0;
+    bool      sun_casts_shadows;
     float3    sun_color;     // color * intensity
-    float     _padding1;
+    float     _light_padding; // cbuffer fields are global names, and lit.hlsl has a _padding too
     float4x4  sun_view_projection;
 };
 
@@ -152,8 +152,9 @@ float3 shade_surface(Surface surface) {
     float3 color = surface.base_color * ambient_light;
 
     // Without a sun, the zero direction makes shade_light return 0
-    color += shade_light(surface, to_camera, -sun_direction,
-        sun_color * sun_visibility(surface.position, surface.normal));
+    float3 sunlight = sun_color;
+    if (sun_casts_shadows) sunlight *= sun_visibility(surface.position, surface.normal);
+    color += shade_light(surface, to_camera, -sun_direction, sunlight);
 
     for (uint i = 0; i < num_lights; i++) {
         float3 offset   = lights[i].position - surface.position;

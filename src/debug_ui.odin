@@ -172,13 +172,16 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     }
     imgui.ColorEdit3("Color", &r.sun.color, COLOR_FLAGS)
     imgui.DragFloat("Intensity", &r.sun.intensity, 0.01, 0, 100, flags = imgui.SliderFlags_AlwaysClamp)
+    imgui.Checkbox("Casts shadows", &r.sun.casts_shadows)
 
     // What the sun sees. Depth is in the red channel: darker is closer to the sun,
     // and full red is empty.
     if imgui.TreeNode("Shadow map") {
-        if r.sun.intensity > 0 {
+        if r.sun.intensity > 0 && r.sun.casts_shadows {
             size := imgui.GetContentRegionAvail().x
             imgui.Image({_TexID = imgui.TextureID(uintptr(r.shadow_maps.sun_texture))}, {size, size})
+        } else if r.sun.intensity > 0 {
+            ui_text("Not drawn: the sun doesn't cast shadows")
         } else {
             ui_text("Not drawn: the sun's intensity is 0")
         }

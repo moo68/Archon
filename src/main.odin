@@ -59,7 +59,7 @@ main :: proc() {
 
     // Starting light: without any, everything lit is black
     renderer.ambient_light = {0.03, 0.03, 0.03}
-    renderer.sun = {direction = {0.5, -1, -0.6}, color = {1, 0.95, 0.85}, intensity = 0.6}
+    renderer.sun = {direction = {0.5, -1, -0.6}, color = {1, 0.95, 0.85}, intensity = 0.6, casts_shadows = true}
 
     // Create the default scene. This ideally really shouldn't change ever.
     floor := add_entity(&registry)

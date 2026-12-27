@@ -41,6 +41,7 @@ Directional_Light :: struct {
     direction: [3]f32, // the way the light travels ({0, -1, 0} = straight down); any length
     color:     [3]f32,
     intensity: f32,    // brightness everywhere, since there's no falloff
+    casts_shadows: bool, // off by default, like a spot light's; doesn't use a shadow view
 }
 
 // Mirrors struct GPU_Light in lighting.hlsl. Change both together.
@@ -67,9 +68,9 @@ Global_Light_Uniforms :: struct {
     ambient_light:       [3]f32,
     num_lights:          u32,
     sun_direction:       [3]f32, // normalized; all zeros if there's no sun
-    _padding0:           f32,
+    sun_casts_shadows:   b32,    // 4 bytes, like HLSL's bool
     sun_color:           [3]f32, // color * intensity
-    _padding1:           f32,
+    _light_padding:      f32,
     sun_view_projection: matrix[4,4]f32, // world space to the shadow map
 }
 
@@ -142,6 +143,7 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_cent
         if sun.direction == {} do log.panicf("gather_lights: the sun has an intensity but no direction")
         data.global.sun_direction = linalg.normalize(sun.direction)
         data.global.sun_color     = sun.color * sun.intensity
+        data.global.sun_casts_shadows   = b32(sun.casts_shadows)
         data.global.sun_view_projection = sun_view_projection(data.global.sun_direction, shadow_center)
     }
 

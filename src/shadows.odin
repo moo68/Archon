@@ -128,12 +128,12 @@ sun_view_projection :: proc(direction, center: [3]f32) -> matrix[4,4]f32 {
     return sun_projection * sun_view
 }
 
-// Draws every shadow map this frame needs: the sun's, if there is one, and one
-// layer per shadow view. Doesn't know which light a view belongs to.
+// Draws every shadow map this frame needs: the sun's, if it casts shadows, and
+// one layer per shadow view. Doesn't know which light a view belongs to.
 render_shadow_maps :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, lights: Light_Data,
     transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
-    if lights.global.sun_direction != {0, 0, 0} {
+    if lights.global.sun_casts_shadows {
         render_shadow_map(command_buffer, r, r.shadow_maps.sun_texture, 0, lights.global.sun_view_projection,
             transforms, renderables)
     }
