@@ -130,7 +130,7 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
     frag_path := fmt.ctprintf("shaders/%s.frag.spv", name)
     vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
     frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 3,
-        num_samplers = num_textures)
+        num_samplers = num_textures + 1) // + 1: slot 0 is the shadow map
 
     shader := Shader{attributes = attributes, num_textures = num_textures, params_size = params_size}
     shader.fill_pipeline = create_pipeline(r, {

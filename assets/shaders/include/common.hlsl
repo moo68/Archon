@@ -11,6 +11,10 @@
 //       fragment = Material_Params (shader-specific; each shader declares its own)
 //   b2: fragment = Light_Uniforms (pushed once per frame; declared in lighting.hlsl)
 //
+// Fragment texture slot convention (space2; a texture and its sampler share a number):
+//   t0/s0: the shadow map (bound once per frame by render_frame)
+//   t1/s1 and up: the material's textures
+//
 // Naming: "uniforms" are supplied by the renderer, "params" by a material.
 //
 // Vertex input locations (fixed; mirrors Vertex_Attribute in assets.odin).

@@ -13,8 +13,8 @@ cbuffer Material_Params : register(b1, space3) {
     float2 _padding;
 };
 
-Texture2D    base_texture : register(t0, space2);
-SamplerState base_sampler : register(s0, space2);
+Texture2D    base_texture : register(t1, space2);
+SamplerState base_sampler : register(s1, space2);
 
 struct VertexInput {
     [[vk::location(0)]] float3 position : TEXCOORD0;

@@ -26,6 +26,7 @@ Pipeline_Desc :: struct {
     vertex_stage, fragment_stage: ^sdl.GPUShader,
     attributes:              Vertex_Attributes, // one vertex buffer slot per attribute, in enum order
     wireframe, double_sided, depth_only: bool,
+    depth_bias_slope: f32,
 }
 
 NEAR_PLANE :: 0.1
@@ -178,7 +179,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
         ensure_render_targets(r, swapchain_w, swapchain_h)
 
         // Shadow map
-        render_shadow_map(command_buffer, r, lights.sun_direction, transforms, renderables)
+        render_shadow_map(command_buffer, r, lights.sun_direction, lights.sun_view_projection, transforms, renderables)
 
         // Start render pass
         color_target := sdl.GPUColorTargetInfo{
@@ -213,6 +214,10 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
         lights := lights // parameters aren't addressable
         sdl.PushGPUFragmentUniformData(command_buffer, 2, &lights, size_of(lights))
 
+        // Texture slot 0 is the shadow map in every shader; material textures start at slot 1
+        shadow_binding := sdl.GPUTextureSamplerBinding{texture = r.shadow_map.texture, sampler = r.shadow_map.sampler}
+        sdl.BindGPUFragmentSamplers(render_pass, 0, &shadow_binding, 1)
+
         for renderable, i in renderables.components {
             entity    := renderables.entities[i]
             transform := get_component(transforms, entity)
@@ -232,7 +237,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
                 for i in 0..<shader.num_textures {
                     bindings[i] = {texture = r.textures[mat.textures[i]], sampler = r.default_sampler}
                 }
-                sdl.BindGPUFragmentSamplers(render_pass, 0, &bindings[0], shader.num_textures)
+                sdl.BindGPUFragmentSamplers(render_pass, 1, &bindings[0], shader.num_textures)
             }
 
             sdl.PushGPUVertexUniformData(command_buffer, 1, &object, size_of(object))
@@ -261,7 +266,7 @@ perspective :: proc(fovy, aspect, near, far: f32) -> (m: matrix[4,4]f32) {
     return
 }
 
-create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, usage: sdl.GPUTextureUsageFlags, 
+create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, usage: sdl.GPUTextureUsageFlags,
     width, height: u32) -> ^sdl.GPUTexture {
     texture := sdl.CreateGPUTexture(device, {
         type                 = .D2,
@@ -315,6 +320,8 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
             cull_mode         = .NONE if desc.double_sided else .BACK,
             front_face        = .COUNTER_CLOCKWISE,
             enable_depth_clip = true,
+            enable_depth_bias = desc.depth_bias_slope != 0,
+            depth_bias_slope_factor = desc.depth_bias_slope,
         },
         depth_stencil_state = {
             enable_depth_test  = true,

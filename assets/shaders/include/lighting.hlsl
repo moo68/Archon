@@ -24,8 +24,12 @@ cbuffer Light_Uniforms : register(b2, space3) {
     float     _padding0;
     float3    sun_color;     // color * intensity
     float     _padding1;
+    float4x4  sun_view_projection;
     GPU_Light lights[MAX_LIGHTS];
 };
+
+Texture2D    shadow_map     : register(t0, space2);
+SamplerState shadow_sampler : register(s0, space2);
 
 struct Surface {
     float3 position;   // world space
@@ -64,6 +68,22 @@ float light_cone(GPU_Light light, float3 to_light) {
     return cone * cone; // softer edge
 }
 
+// 1 if sunlight reaches this point, 0 if it doesn't
+float sun_visibility(float3 world_position) {
+    float4 sun_position = mul(sun_view_projection, float4(world_position, 1.0));
+    float2 uv = sun_position.xy * float2(0.5, -0.5) + 0.5;
+
+    if (any(uv < 0.0) || any(uv > 1.0) || sun_position.z > 1.0) return 1.0;
+
+    float closest_depth = shadow_map.Sample(shadow_sampler, uv).r;
+    if (sun_position.z > closest_depth) {
+        return 0.0;
+    }
+    else {
+        return 1.0;
+    }
+}
+
 // All the light leaving the surface toward the camera.
 float3 shade_surface(Surface surface) {
     float3 to_camera = normalize(frame_fs.camera_position - surface.position);
@@ -71,7 +91,7 @@ float3 shade_surface(Surface surface) {
     float3 color = surface.base_color * ambient_light;
 
     // Without a sun, the zero direction makes shade_light return 0
-    color += shade_light(surface, to_camera, -sun_direction, sun_color);
+    color += shade_light(surface, to_camera, -sun_direction, sun_color * sun_visibility(surface.position));
 
     for (uint i = 0; i < num_lights; i++) {
         float3 offset   = lights[i].position - surface.position;

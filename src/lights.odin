@@ -56,13 +56,14 @@ GPU_Light :: struct {
 // Mirrors cbuffer Light_Uniforms in lighting.hlsl. Change both together.
 // Pushed once per frame to slot 2 of the fragment stage.
 Light_Uniforms :: struct {
-    ambient_light: [3]f32,
-    num_lights:    u32,
-    sun_direction: [3]f32, // normalized; all zeros if there's no sun
-    _padding0:     f32,
-    sun_color:     [3]f32, // color * intensity
-    _padding1:     f32,
-    lights:        [MAX_LIGHTS]GPU_Light,
+    ambient_light:       [3]f32,
+    num_lights:          u32,
+    sun_direction:       [3]f32, // normalized; all zeros if there's no sun
+    _padding0:           f32,
+    sun_color:           [3]f32, // color * intensity
+    _padding1:           f32,
+    sun_view_projection: matrix[4,4]f32, // world space to the shadow map
+    lights:              [MAX_LIGHTS]GPU_Light,
 }
 
 // SDL's Vulkan backend exposes only the first 4 KB of a uniform push, and
@@ -81,6 +82,7 @@ make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32,
         if sun.direction == {} do log.panicf("make_light_uniforms: the sun has an intensity but no direction")
         uniforms.sun_direction = linalg.normalize(sun.direction)
         uniforms.sun_color     = sun.color * sun.intensity
+        uniforms.sun_view_projection = sun_view_projection(uniforms.sun_direction)
     }
 
     total := len(point_lights.components) + len(spot_lights.components)
