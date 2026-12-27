@@ -38,6 +38,10 @@ StructuredBuffer<float4x4>  shadow_views : register(t7, space2); // world space 
 Texture2D              sun_shadow_map     : register(t0, space2);
 SamplerComparisonState sun_shadow_sampler : register(s0, space2);
 
+// One layer per shadow view: layer i is what shadow_views[i] sees
+Texture2DArray         shadow_view_maps    : register(t1, space2);
+SamplerComparisonState shadow_view_sampler : register(s1, space2);
+
 struct Surface {
     float3 position;   // world space
     float3 normal;     // world space, normalized
@@ -97,6 +101,22 @@ float sun_visibility(float3 world_position) {
     return total_visibility / 25.0;
 }
 
+// Like sun_visibility, for one shadow view: 1 if the view's light reaches this point, 0 if it doesn't.
+float shadow_view_visibility(uint view, float3 world_position) {
+    float4 view_position = mul(shadow_views[view], float4(world_position, 1.0));
+    if (view_position.w <= 0.0) return 1.0; // behind the light
+
+    // The perspective divide: w is the distance in front of the light, so this makes
+    // farther things smaller. The GPU does it by itself for SV_Position, but not here.
+    // The sun doesn't need it, since an orthographic projection always has w = 1.
+    float3 projected = view_position.xyz / view_position.w;
+    float2 uv        = projected.xy * float2(0.5, -0.5) + 0.5;
+
+    if (any(uv < 0.0) || any(uv > 1.0) || projected.z > 1.0) return 1.0;
+
+    return shadow_view_maps.SampleCmpLevelZero(shadow_view_sampler, float3(uv, view), projected.z);
+}
+
 // All the light leaving the surface toward the camera.
 float3 shade_surface(Surface surface) {
     float3 to_camera = normalize(frame_fs.camera_position - surface.position);
@@ -112,6 +132,9 @@ float3 shade_surface(Surface surface) {
         float  distance = max(length(offset), 0.0001); // never divide by zero
         float3 to_light = offset / distance;
         float3 arriving = lights[i].color * light_falloff(distance, lights[i].range) * light_cone(lights[i], to_light);
+        if (lights[i].first_shadow_view >= 0) {
+            arriving *= shadow_view_visibility(lights[i].first_shadow_view, surface.position);
+        }
         color += shade_light(surface, to_camera, to_light, arriving);
     }
     return color;
