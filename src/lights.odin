@@ -1,12 +1,14 @@
 package main
 
-// Lights: the component types, and gathering them into the plain struct that
-// render_frame pushes to the GPU. The shading itself is in
+// Lights: the component types, gathering them into a plain struct (Light_Data),
+// and the GPU buffers that render_frame copies it into. The shading itself is in
 // assets/shaders/include/lighting.hlsl.
 
 import "core:log"
 import "core:math"
 import "core:math/linalg"
+import "core:mem"
+import sdl "vendor:sdl3"
 
 // How many lights can exist at once. All of them are sent to the GPU every
 // frame, and every lit pixel loops over all of them.
@@ -51,11 +53,16 @@ GPU_Light :: struct {
     cone_scale:  f32,
     direction:   [3]f32, // normalized; unused by point lights
     cone_offset: f32,
+    first_shadow_view: i32, // index into Light_Data.shadow_views; -1 = casts no shadow
+    _padding:          [3]f32,
 }
+#assert(size_of(GPU_Light) == 64) // what the shader steps by
 
-// Mirrors cbuffer Light_Uniforms in lighting.hlsl. Change both together.
+// The lighting that reaches every pixel, wherever it is, plus the number of lights
+// in the lights buffer.
+// Mirrors cbuffer Global_Light_Uniforms in lighting.hlsl. Change both together.
 // Pushed once per frame to slot 2 of the fragment stage.
-Light_Uniforms :: struct {
+Global_Light_Uniforms :: struct {
     ambient_light:       [3]f32,
     num_lights:          u32,
     sun_direction:       [3]f32, // normalized; all zeros if there's no sun
@@ -63,54 +70,110 @@ Light_Uniforms :: struct {
     sun_color:           [3]f32, // color * intensity
     _padding1:           f32,
     sun_view_projection: matrix[4,4]f32, // world space to the shadow map
-    lights:              [MAX_LIGHTS]GPU_Light,
 }
 
-// SDL's Vulkan backend exposes only the first 4 KB of a uniform push, and
-// doesn't report an error for more.
-#assert(size_of(Light_Uniforms) <= 4096)
+// All of a frame's lighting, on the CPU. Never uploaded as one piece: render_frame
+// sends each part to a different place.
+Light_Data :: struct {
+    global:           Global_Light_Uniforms,            // pushed as a uniform
+    lights:           [MAX_LIGHTS]GPU_Light,            // copied to Light_Buffers.lights; global.num_lights are in use
+    shadow_views:     [MAX_SHADOW_VIEWS]matrix[4,4]f32, // world space to each view's map; copied to Light_Buffers.shadow_views
+    num_shadow_views: u32,
+}
+
+// Storage buffers: arrays the shader can read that are too big for uniforms (SDL's
+// Vulkan backend silently cuts those off at 4 KB). Refilled every frame by upload_light_buffers.
+Light_Buffers :: struct {
+    lights:          ^sdl.GPUBuffer,         // [MAX_LIGHTS]GPU_Light
+    shadow_views:    ^sdl.GPUBuffer,         // [MAX_SHADOW_VIEWS]matrix[4,4]f32
+    transfer_buffer: ^sdl.GPUTransferBuffer, // CPU-visible memory that both are copied from
+}
+
+@(private="file") LIGHTS_SIZE       :: size_of([MAX_LIGHTS]GPU_Light)
+@(private="file") SHADOW_VIEWS_SIZE :: size_of([MAX_SHADOW_VIEWS]matrix[4,4]f32)
+
+create_light_buffers :: proc(device: ^sdl.GPUDevice) -> (buffers: Light_Buffers) {
+    buffers.lights       = create_buffer(device, {.GRAPHICS_STORAGE_READ}, LIGHTS_SIZE)
+    buffers.shadow_views = create_buffer(device, {.GRAPHICS_STORAGE_READ}, SHADOW_VIEWS_SIZE)
+    buffers.transfer_buffer = sdl.CreateGPUTransferBuffer(device, {usage = .UPLOAD, size = LIGHTS_SIZE + SHADOW_VIEWS_SIZE})
+    if buffers.transfer_buffer == nil do log.panicf("Failed to create transfer buffer! %s", sdl.GetError())
+    return
+}
+
+destroy_light_buffers :: proc(device: ^sdl.GPUDevice, buffers: Light_Buffers) {
+    sdl.ReleaseGPUTransferBuffer(device, buffers.transfer_buffer)
+    sdl.ReleaseGPUBuffer(device, buffers.shadow_views)
+    sdl.ReleaseGPUBuffer(device, buffers.lights)
+}
+
+// Copies this frame's lights and shadow views to the GPU. Must be called outside a render pass.
+// Everything cycles here (unlike the shadow maps), because the GPU may still be
+// reading last frame's data. The extra copies are only a few KB.
+upload_light_buffers :: proc(command_buffer: ^sdl.GPUCommandBuffer, device: ^sdl.GPUDevice,
+    buffers: Light_Buffers, data: Light_Data) {
+
+    data := data // parameters aren't addressable
+
+    mapped := sdl.MapGPUTransferBuffer(device, buffers.transfer_buffer, true)
+    if mapped == nil do log.panicf("Failed to map transfer buffer! %s", sdl.GetError())
+    bytes := cast([^]byte)mapped
+    mem.copy(&bytes[0], &data.lights, LIGHTS_SIZE)
+    mem.copy(&bytes[LIGHTS_SIZE], &data.shadow_views, SHADOW_VIEWS_SIZE)
+    sdl.UnmapGPUTransferBuffer(device, buffers.transfer_buffer)
+
+    copy_pass := sdl.BeginGPUCopyPass(command_buffer)
+    sdl.UploadToGPUBuffer(copy_pass, {transfer_buffer = buffers.transfer_buffer, offset = 0},
+        {buffer = buffers.lights, offset = 0, size = LIGHTS_SIZE}, true)
+    sdl.UploadToGPUBuffer(copy_pass, {transfer_buffer = buffers.transfer_buffer, offset = LIGHTS_SIZE},
+        {buffer = buffers.shadow_views, offset = 0, size = SHADOW_VIEWS_SIZE}, true)
+    sdl.EndGPUCopyPass(copy_pass)
+}
 
 // Gathers every light in the scene. Rebuilt from scratch each frame, so moving
 // or changing a light needs nothing else.
-make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_center: [3]f32,
+gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_center: [3]f32,
     transforms: ^Sparse_Set(Transform), point_lights: ^Sparse_Set(Point_Light),
-    spot_lights: ^Sparse_Set(Spot_Light)) -> (uniforms: Light_Uniforms) {
+    spot_lights: ^Sparse_Set(Spot_Light)) -> (data: Light_Data) {
 
-    uniforms.ambient_light = ambient_light
-
+    // Set the values for Global_Light_Uniforms
+    data.global.ambient_light = ambient_light
     if sun.intensity > 0 {
-        if sun.direction == {} do log.panicf("make_light_uniforms: the sun has an intensity but no direction")
-        uniforms.sun_direction = linalg.normalize(sun.direction)
-        uniforms.sun_color     = sun.color * sun.intensity
-        uniforms.sun_view_projection = sun_view_projection(uniforms.sun_direction, shadow_center)
+        if sun.direction == {} do log.panicf("gather_lights: the sun has an intensity but no direction")
+        data.global.sun_direction = linalg.normalize(sun.direction)
+        data.global.sun_color     = sun.color * sun.intensity
+        data.global.sun_view_projection = sun_view_projection(data.global.sun_direction, shadow_center)
     }
 
+    // If there's ever more lights in the scene than MAX_LIGHTS, panic!
     total := len(point_lights.components) + len(spot_lights.components)
-    if total > MAX_LIGHTS do log.panicf("make_light_uniforms: %d lights, but MAX_LIGHTS is %d", total, MAX_LIGHTS)
+    if total > MAX_LIGHTS do log.panicf("gather_lights: %d lights, but MAX_LIGHTS is %d", total, MAX_LIGHTS)
 
+    // Fill in point light data
     for light, i in point_lights.components {
         entity    := point_lights.entities[i]
         transform := get_component(transforms, entity)
-        if transform == nil do log.panicf("make_light_uniforms: %v has a Point_Light but no Transform", entity)
-        if light.range <= 0 do log.panicf("make_light_uniforms: %v has a Point_Light with range %v", entity, light.range)
+        if transform == nil do log.panicf("gather_lights: %v has a Point_Light but no Transform", entity)
+        if light.range <= 0 do log.panicf("gather_lights: %v has a Point_Light with range %v", entity, light.range)
 
-        uniforms.lights[uniforms.num_lights] = {
+        data.lights[data.global.num_lights] = {
             position    = transform.position,
             range       = light.range,
             color       = light.color * light.intensity,
             cone_scale  = 0,
             cone_offset = 1,
+            first_shadow_view = -1,
         }
-        uniforms.num_lights += 1
+        data.global.num_lights += 1
     }
 
+    // Fill in spot light data
     for light, i in spot_lights.components {
         entity    := spot_lights.entities[i]
         transform := get_component(transforms, entity)
-        if transform == nil do log.panicf("make_light_uniforms: %v has a Spot_Light but no Transform", entity)
-        if light.range <= 0 do log.panicf("make_light_uniforms: %v has a Spot_Light with range %v", entity, light.range)
+        if transform == nil do log.panicf("gather_lights: %v has a Spot_Light but no Transform", entity)
+        if light.range <= 0 do log.panicf("gather_lights: %v has a Spot_Light with range %v", entity, light.range)
         if light.inner_angle < 0 || light.inner_angle > light.outer_angle || light.outer_angle > math.PI / 2 {
-            log.panicf("make_light_uniforms: %v has a Spot_Light with bad angles (inner %v, outer %v radians)",
+            log.panicf("gather_lights: %v has a Spot_Light with bad angles (inner %v, outer %v radians)",
                 entity, light.inner_angle, light.outer_angle)
         }
 
@@ -119,15 +182,16 @@ make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32, shado
         cos_outer := math.cos(light.outer_angle)
         scale     := 1 / max(math.cos(light.inner_angle) - cos_outer, 0.0001)
 
-        uniforms.lights[uniforms.num_lights] = {
+        data.lights[data.global.num_lights] = {
             position    = transform.position,
             range       = light.range,
             color       = light.color * light.intensity,
             cone_scale  = scale,
             direction   = linalg.normalize(linalg.mul(transform.rotation, [3]f32{0, 0, -1})),
             cone_offset = -cos_outer * scale,
+            first_shadow_view = -1,
         }
-        uniforms.num_lights += 1
+        data.global.num_lights += 1
     }
     return
 }

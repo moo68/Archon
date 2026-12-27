@@ -14,12 +14,14 @@ struct GPU_Light {
     float  cone_scale;  // 0 for a point light
     float3 direction;   // normalized; unused by point lights
     float  cone_offset; // 1 for a point light
+    int    first_shadow_view; // index into shadow_views; -1 = casts no shadow
+    float  _padding0;   // separate floats: a float3 could be moved to a new 16-byte row
+    float  _padding1;
+    float  _padding2;
 };
 
-static const uint MAX_LIGHTS = 64; // same as in lights.odin
-
-// Mirrors Light_Uniforms in lights.odin. Change both together.
-cbuffer Light_Uniforms : register(b2, space3) {
+// Mirrors Global_Light_Uniforms in lights.odin. Change both together.
+cbuffer Global_Light_Uniforms : register(b2, space3) {
     float3    ambient_light;
     uint      num_lights;
     float3    sun_direction; // the way the light travels; all zeros if there's no sun
@@ -27,8 +29,11 @@ cbuffer Light_Uniforms : register(b2, space3) {
     float3    sun_color;     // color * intensity
     float     _padding1;
     float4x4  sun_view_projection;
-    GPU_Light lights[MAX_LIGHTS];
 };
+
+// Storage buffers: like arrays, but without the 4 KB limit of uniforms
+StructuredBuffer<GPU_Light> lights       : register(t6, space2); // the first num_lights are in use
+StructuredBuffer<float4x4>  shadow_views : register(t7, space2); // world space to each view's map
 
 Texture2D              sun_shadow_map     : register(t0, space2);
 SamplerComparisonState sun_shadow_sampler : register(s0, space2);

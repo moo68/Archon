@@ -55,8 +55,10 @@ Shader_Handle   :: distinct u32
 Material_Handle :: distinct u32
 Model_Handle    :: distinct u32
 
-NUM_FRAME_TEXTURES    :: 2 // the shadow maps, in the slots before the material's textures
-MAX_MATERIAL_TEXTURES :: 4
+// Every fragment stage has the same slots; see the convention in include/common.hlsl
+NUM_FRAME_TEXTURES        :: 2 // the shadow maps, in the slots before the material's textures
+MAX_MATERIAL_TEXTURES     :: 4
+NUM_FRAME_STORAGE_BUFFERS :: 2 // lights and shadow views, in the slots after all the textures
 MAX_MATERIAL_PARAMS   :: 128
 
 Mesh :: struct {
@@ -121,7 +123,7 @@ Model :: struct {
 // and creates fill + wireframe pipelines from them.
 // Every shader follows the uniform slot convention in include/common.hlsl,
 // so every vertex stage gets 2 uniform buffers, and every fragment stage gets 3
-// and the same number of textures.
+// and the same number of textures and storage buffers.
 // attributes must match the [[vk::location(N)]] inputs the vertex stage declares.
 add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, num_textures: u32,
     params_size: u32, double_sided := false) -> Shader_Handle {
@@ -132,7 +134,8 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
     frag_path := fmt.ctprintf("shaders/%s.frag.spv", name)
     vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
     frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 3,
-        num_samplers = NUM_FRAME_TEXTURES + MAX_MATERIAL_TEXTURES)
+        num_samplers = NUM_FRAME_TEXTURES + MAX_MATERIAL_TEXTURES,
+        num_storage_buffers = NUM_FRAME_STORAGE_BUFFERS)
 
     shader := Shader{attributes = attributes, num_textures = num_textures, params_size = params_size}
     shader.fill_pipeline = create_pipeline(r, {
@@ -178,7 +181,7 @@ add_material :: proc(r: ^Renderer, shader: Shader_Handle, textures: []Texture_Ha
 // which is a pair of pipelines built from two stages.
 load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage, 
     entrypoint: cstring, num_uniform_buffers: u32 = 0, 
-    num_samplers: u32 = 0) -> ^sdl.GPUShader {
+    num_samplers: u32 = 0, num_storage_buffers: u32 = 0) -> ^sdl.GPUShader {
 
     code_size: uint
     code := sdl.LoadFile(path, &code_size)
@@ -193,6 +196,7 @@ load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUS
         stage               = stage,
         num_uniform_buffers = num_uniform_buffers,
         num_samplers        = num_samplers,
+        num_storage_buffers = num_storage_buffers,
     })
     if stage_shader == nil do log.panicf("Failed to create shader stage %s! %s", path, sdl.GetError())
 

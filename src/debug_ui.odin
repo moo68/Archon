@@ -86,7 +86,7 @@ debug_ui_wants_keyboard :: proc() -> bool {
 }
 
 // Builds this frame's UI, which edits the renderer and entities directly. Call
-// once per frame, before anything that should see the edits (make_light_uniforms,
+// once per frame, before anything that should see the edits (gather_lights,
 // render_frame). The panels only show while the mouse is free (Tab), since they
 // can't be used otherwise.
 //
@@ -159,7 +159,7 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     imgui.ColorEdit3("Ambient light", &r.ambient_light, COLOR_FLAGS)
 
     imgui.SeparatorText("Sun")
-    // A sun that was never set up has no direction, and make_light_uniforms
+    // A sun that was never set up has no direction, and gather_lights
     // panics if one gets an intensity. Start it at noon.
     if r.sun.direction == {} do r.sun.direction = {0, -1, 0}
 
@@ -239,7 +239,7 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         imgui.PushID("Transform")
         edit_transform(transform)
 
-        // render_frame and make_light_uniforms panic if one of these has no Transform
+        // render_frame and gather_lights panic if one of these has no Transform
         needed := has_component(&registry.renderables, entity) ||
             has_component(&registry.point_lights, entity) || has_component(&registry.spot_lights, entity)
         if button_unless("Remove", "The other components need it" if needed else nil) {
@@ -474,7 +474,7 @@ materials_section :: proc(r: ^Renderer, registry: ^Registry) {
     }
 }
 
-// What point and spot lights have in common. make_light_uniforms panics on a
+// What point and spot lights have in common. gather_lights panics on a
 // range of 0, so it stays above that.
 @(private="file")
 edit_light_basics :: proc(color: ^[3]f32, intensity, range: ^f32) {
@@ -483,7 +483,7 @@ edit_light_basics :: proc(color: ^[3]f32, intensity, range: ^f32) {
     imgui.DragFloat("Range", range, 0.05, 0.01, 1000, flags = imgui.SliderFlags_AlwaysClamp)
 }
 
-// make_light_uniforms panics unless 0 <= inner <= outer <= 90 degrees. The clamps
+// gather_lights panics unless 0 <= inner <= outer <= 90 degrees. The clamps
 // are in radians, since converting from degrees can round to just past a limit.
 @(private="file")
 edit_spot_angles :: proc(light: ^Spot_Light) {

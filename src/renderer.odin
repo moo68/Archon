@@ -63,6 +63,7 @@ Renderer :: struct {
     sun:           Directional_Light, // zero intensity (the default) = no sun
     ambient_light: [3]f32,            // light that reaches every surface equally, even in shadow
     shadow_maps:   Shadow_Maps,
+    light_buffers: Light_Buffers,     // refilled every frame from Light_Data
 
 
     // Asset storage, indexed by handle. Nothing is ever removed.
@@ -105,7 +106,8 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
         r.depth_format = .D16_UNORM
     }
 
-    r.shadow_maps = create_shadow_maps(&r)
+    r.shadow_maps   = create_shadow_maps(&r)
+    r.light_buffers = create_light_buffers(r.device)
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
@@ -149,6 +151,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
     sdl.ReleaseGPUSampler(device, r.default_sampler)
 
     sdl.ReleaseWindowFromGPUDevice(device, r.window)
+    destroy_light_buffers(device, r.light_buffers)
     destroy_shadow_maps(device, r.shadow_maps)
     sdl.DestroyGPUDevice(device)
     sdl.DestroyWindow(r.window)
@@ -158,8 +161,8 @@ shutdown_renderer :: proc(r: ^Renderer) {
 // Draws every renderable, then presents the frame.
 // What gets drawn is driven by the renderables set; each one's transform is
 // looked up by entity. Takes only the two component sets it needs; lights
-// arrive already gathered (see make_light_uniforms).
-render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniforms,
+// arrive already gathered (see gather_lights).
+render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
     transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
     command_buffer := sdl.AcquireGPUCommandBuffer(r.device)
@@ -178,8 +181,10 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
         // Make sure the render targets match the swapchain size
         ensure_render_targets(r, swapchain_w, swapchain_h)
 
+        upload_light_buffers(command_buffer, r.device, r.light_buffers, lights)
+
         // Shadow map
-        render_shadow_map(command_buffer, r, lights.sun_direction, lights.sun_view_projection, transforms, renderables)
+        render_shadow_map(command_buffer, r, lights.global.sun_direction, lights.global.sun_view_projection, transforms, renderables)
 
         // Start render pass
         color_target := sdl.GPUColorTargetInfo{
@@ -211,8 +216,11 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
         sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
         sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))
 
-        lights := lights // parameters aren't addressable
-        sdl.PushGPUFragmentUniformData(command_buffer, 2, &lights, size_of(lights))
+        global_lights := lights.global // parameters aren't addressable
+        sdl.PushGPUFragmentUniformData(command_buffer, 2, &global_lights, size_of(global_lights))
+
+        storage_buffers := [NUM_FRAME_STORAGE_BUFFERS]^sdl.GPUBuffer{r.light_buffers.lights, r.light_buffers.shadow_views}
+        sdl.BindGPUFragmentStorageBuffers(render_pass, 0, &storage_buffers[0], NUM_FRAME_STORAGE_BUFFERS)
 
         // The first texture slots are the shadow maps in every shader; the material's textures follow
         shadow_bindings := [NUM_FRAME_TEXTURES]sdl.GPUTextureSamplerBinding{

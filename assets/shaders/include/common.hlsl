@@ -3,19 +3,23 @@
 //
 // SDL GPU register spaces (fixed; every shader must follow them):
 //   space0: vertex textures/samplers     space1: vertex uniform buffers
-//   space2: fragment textures/samplers   space3: fragment uniform buffers
+//   space2: fragment textures/samplers, storage buffers   space3: fragment uniform buffers
 //
 // Uniform slot convention:
 //   b0: Frame_Uniforms   (pushed once per frame by render_frame, both stages)
 //   b1: vertex = Object_Uniforms (model and normal matrices),
 //       fragment = Material_Params (shader-specific; each shader declares its own)
-//   b2: fragment = Light_Uniforms (pushed once per frame; declared in lighting.hlsl)
+//   b2: fragment = Global_Light_Uniforms, i.e. ambient and the sun (pushed once per frame; declared in lighting.hlsl)
 //
 // Fragment texture slot convention (space2; a texture and its sampler share a number).
 // The same in every shader, whether or not it reads them all:
 //   t0/s0:            the sun's shadow map (bound once per frame by render_frame)
 //   t1/s1:            the shadow views' maps, one layer per view (also once per frame)
 //   t2/s2 to t5/s5:   the material's textures (unused ones are the white texture)
+//   t6:               lights, a storage buffer (once per frame; declared in lighting.hlsl)
+//   t7:               shadow view matrices, a storage buffer (same)
+// SDL numbers storage buffers after all of a shader's textures, so every shader is
+// created with all 6 textures. Otherwise t6 and t7 would move from shader to shader.
 //
 // Naming: "uniforms" are supplied by the renderer, "params" by a material.
 //
