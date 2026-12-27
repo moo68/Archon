@@ -4,6 +4,8 @@
 //   color = base_color * (ambient + diffuse from each light)
 //         + specular * highlight from each light
 
+static const float SHADOW_NORMAL_OFFSET = 0.02; // world units
+
 // Mirrors GPU_Light in lights.odin. Change both together.
 struct GPU_Light {
     float3 position;
@@ -28,8 +30,8 @@ cbuffer Light_Uniforms : register(b2, space3) {
     GPU_Light lights[MAX_LIGHTS];
 };
 
-Texture2D    shadow_map     : register(t0, space2);
-SamplerState shadow_sampler : register(s0, space2);
+Texture2D              shadow_map     : register(t0, space2);
+SamplerComparisonState shadow_sampler : register(s0, space2);
 
 struct Surface {
     float3 position;   // world space
@@ -68,20 +70,26 @@ float light_cone(GPU_Light light, float3 to_light) {
     return cone * cone; // softer edge
 }
 
-// 1 if sunlight reaches this point, 0 if it doesn't
+// 1 if sunlight reaches this point, 0 if it doesn't; returns some value between 0 and 1.
 float sun_visibility(float3 world_position) {
     float4 sun_position = mul(sun_view_projection, float4(world_position, 1.0));
     float2 uv = sun_position.xy * float2(0.5, -0.5) + 0.5;
 
     if (any(uv < 0.0) || any(uv > 1.0) || sun_position.z > 1.0) return 1.0;
 
-    float closest_depth = shadow_map.Sample(shadow_sampler, uv).r;
-    if (sun_position.z > closest_depth) {
-        return 0.0;
+    float width, height;
+    shadow_map.GetDimensions(width, height);
+    float2 texel_size = 1.0 / float2(width, height);
+
+    float total_visibility = 0;
+    for (int x = -2; x <= 2; x++) {
+        for (int y = -2; y <= 2; y++) {
+            float2 coordinates = uv + float2(x, y) * texel_size;
+            total_visibility += shadow_map.SampleCmpLevelZero(shadow_sampler, coordinates, sun_position.z);
+        }
     }
-    else {
-        return 1.0;
-    }
+
+    return total_visibility / 25.0;
 }
 
 // All the light leaving the surface toward the camera.
@@ -91,7 +99,8 @@ float3 shade_surface(Surface surface) {
     float3 color = surface.base_color * ambient_light;
 
     // Without a sun, the zero direction makes shade_light return 0
-    color += shade_light(surface, to_camera, -sun_direction, sun_color * sun_visibility(surface.position));
+    color += shade_light(surface, to_camera, -sun_direction,
+        sun_color * sun_visibility(surface.position + surface.normal * SHADOW_NORMAL_OFFSET));
 
     for (uint i = 0; i < num_lights; i++) {
         float3 offset   = lights[i].position - surface.position;

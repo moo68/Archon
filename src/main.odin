@@ -99,8 +99,8 @@ main :: proc() {
 
         update_debug_ui(&renderer, &registry, camera, input)
 
-        lights := make_light_uniforms(renderer.sun, renderer.ambient_light, &registry.transforms,
-            &registry.point_lights, &registry.spot_lights)
+        lights := make_light_uniforms(renderer.sun, renderer.ambient_light, camera.position + camera.forward * 8,
+            &registry.transforms, &registry.point_lights, &registry.spot_lights)
         render_frame(&renderer, camera, clock.time, lights, &registry.transforms, &registry.renderables)
     }
 }

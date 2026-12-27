@@ -1,13 +1,16 @@
 package main
 
 import "core:log"
+import "core:math"
 import "core:math/linalg"
 import sdl "vendor:sdl3"
 
-SHADOW_MAP_SIZE   :: 2048
-SHADOW_BIAS_SLOPE :: 3
+SHADOW_MAP_SIZE   :: 4096
+SHADOW_BIAS_SLOPE :: 2
 SUN_NEAR_PLANE    :: 0
-SUN_FAR_PLANE     :: 20
+SUN_FAR_PLANE     :: 40
+SUN_BOX_SIZE      :: 24
+SUN_DISTANCE      :: 20
 
 Shadow_Map :: struct {
     texture:  ^sdl.GPUTexture,
@@ -36,12 +39,14 @@ create_shadow_map   :: proc(r: ^Renderer) -> Shadow_Map {
     })
 
     shadow_map.sampler = sdl.CreateGPUSampler(r.device, {
-        min_filter     = .NEAREST,
-        mag_filter     = .NEAREST,
+        min_filter     = .LINEAR,
+        mag_filter     = .LINEAR,
         mipmap_mode    = .LINEAR,
         address_mode_u = .CLAMP_TO_EDGE,
         address_mode_v = .CLAMP_TO_EDGE,
         address_mode_w = .REPEAT,
+        enable_compare = true,
+        compare_op     = .LESS_OR_EQUAL,
     })
     if shadow_map.sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
 
@@ -69,12 +74,26 @@ orthographic :: proc(width, height, near, far: f32) -> (m: matrix[4,4]f32) {
     return
 }
 
-sun_view_projection :: proc(direction: [3]f32) -> matrix[4,4]f32 {
+// World space to the shadow map: a box around center, seen from the sun.
+// direction must be normalized.
+sun_view_projection :: proc(direction, center: [3]f32) -> matrix[4,4]f32 {
     // If the sun is pointing down vertically, WORLD_UP can't compute "right"
     up := WORLD_UP if abs(direction.y) < 0.99 else [3]f32{0, 0, -1}
 
-    sun_projection := orthographic(12, 12, SUN_NEAR_PLANE, SUN_FAR_PLANE)
-    sun_view := linalg.matrix4_look_at_f32(-direction * 10, {0, 0, 0}, up)
+    // Move the box only in whole-texel steps along the map's own axes. Otherwise
+    // the scene lands on the texels differently every time the camera moves, and
+    // shadow edges crawl.
+    shadow_map_right := linalg.normalize(linalg.cross(direction, up))
+    shadow_map_up    := linalg.cross(shadow_map_right, direction)
+    texel_size       := f32(SUN_BOX_SIZE) / SHADOW_MAP_SIZE // world units
+    x := linalg.dot(center, shadow_map_right)
+    y := linalg.dot(center, shadow_map_up)
+    center := center // parameters can't be assigned to
+    center += shadow_map_right * (math.round(x / texel_size) * texel_size - x)
+    center += shadow_map_up    * (math.round(y / texel_size) * texel_size - y)
+
+    sun_projection := orthographic(SUN_BOX_SIZE, SUN_BOX_SIZE, SUN_NEAR_PLANE, SUN_FAR_PLANE)
+    sun_view := linalg.matrix4_look_at_f32(center - direction * SUN_DISTANCE, center, up)
 
     return sun_projection * sun_view
 }

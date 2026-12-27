@@ -72,7 +72,7 @@ Light_Uniforms :: struct {
 
 // Gathers every light in the scene. Rebuilt from scratch each frame, so moving
 // or changing a light needs nothing else.
-make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32,
+make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_center: [3]f32,
     transforms: ^Sparse_Set(Transform), point_lights: ^Sparse_Set(Point_Light),
     spot_lights: ^Sparse_Set(Spot_Light)) -> (uniforms: Light_Uniforms) {
 
@@ -82,7 +82,7 @@ make_light_uniforms :: proc(sun: Directional_Light, ambient_light: [3]f32,
         if sun.direction == {} do log.panicf("make_light_uniforms: the sun has an intensity but no direction")
         uniforms.sun_direction = linalg.normalize(sun.direction)
         uniforms.sun_color     = sun.color * sun.intensity
-        uniforms.sun_view_projection = sun_view_projection(uniforms.sun_direction)
+        uniforms.sun_view_projection = sun_view_projection(uniforms.sun_direction, shadow_center)
     }
 
     total := len(point_lights.components) + len(spot_lights.components)
