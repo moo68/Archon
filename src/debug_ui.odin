@@ -154,6 +154,7 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
 
     num_lights := len(registry.point_lights.components) + len(registry.spot_lights.components)
     ui_text("%d of %d lights", num_lights, MAX_LIGHTS)
+    ui_text("%d of %d shadow views", shadow_views_in_use(registry), MAX_SHADOW_VIEWS)
 
     imgui.Checkbox("Wireframe (F1)", &r.show_wireframe)
     imgui.ColorEdit3("Ambient light", &r.ambient_light, COLOR_FLAGS)
@@ -266,6 +267,7 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         imgui.PushID("Spot_Light")
         edit_light_basics(&light.color, &light.intensity, &light.range)
         edit_spot_angles(light)
+        edit_spot_shadows(light, shadow_views_in_use(registry))
         if imgui.Button("Remove") do remove_component(&registry.spot_lights, entity)
         imgui.PopID()
     }
@@ -305,6 +307,15 @@ add_component_buttons :: proc(r: ^Renderer, registry: ^Registry, entity: Entity)
                 inner_angle = 20 * math.RAD_PER_DEG, outer_angle = 30 * math.RAD_PER_DEG})
         }
     }
+}
+
+// How many shadow views the lights need in total.
+@(private="file")
+shadow_views_in_use :: proc(registry: ^Registry) -> (num_views: int) {
+    for light in registry.spot_lights.components {
+        if light.casts_shadows do num_views += 1
+    }
+    return
 }
 
 // What a new Renderable starts with.
@@ -483,18 +494,34 @@ edit_light_basics :: proc(color: ^[3]f32, intensity, range: ^f32) {
     imgui.DragFloat("Range", range, 0.05, 0.01, 1000, flags = imgui.SliderFlags_AlwaysClamp)
 }
 
-// gather_lights panics unless 0 <= inner <= outer <= 90 degrees. The clamps
-// are in radians, since converting from degrees can round to just past a limit.
+// gather_lights panics unless 0 <= inner <= outer <= 90 degrees, or at most
+// MAX_SHADOW_OUTER_ANGLE if the light casts shadows. The clamps are in radians, since
+// converting from degrees can round to just past a limit.
 @(private="file")
 edit_spot_angles :: proc(light: ^Spot_Light) {
     inner := light.inner_angle * math.DEG_PER_RAD
     outer := light.outer_angle * math.DEG_PER_RAD
+    max_outer: f32 = MAX_SHADOW_OUTER_ANGLE if light.casts_shadows else math.PI / 2
     if imgui.DragFloat("Inner angle", &inner, 0.2, 0, outer, "%.1f", imgui.SliderFlags_AlwaysClamp) {
         light.inner_angle = clamp(inner * math.RAD_PER_DEG, 0, light.outer_angle)
     }
-    if imgui.DragFloat("Outer angle", &outer, 0.2, inner, 90, "%.1f", imgui.SliderFlags_AlwaysClamp) {
-        light.outer_angle = clamp(outer * math.RAD_PER_DEG, light.inner_angle, math.PI / 2)
+    if imgui.DragFloat("Outer angle", &outer, 0.2, inner, max_outer * math.DEG_PER_RAD, "%.1f", imgui.SliderFlags_AlwaysClamp) {
+        light.outer_angle = clamp(outer * math.RAD_PER_DEG, light.inner_angle, max_outer)
     }
+}
+
+// gather_lights panics if the cone is too wide for shadows, or if there are too many shadow views.
+@(private="file")
+edit_spot_shadows :: proc(light: ^Spot_Light, num_shadow_views: int) {
+    reason: cstring
+    if !light.casts_shadows { // turning it off always works
+        if light.outer_angle > MAX_SHADOW_OUTER_ANGLE do reason = "The outer angle is too wide (at most 75 degrees)"
+        if num_shadow_views >= MAX_SHADOW_VIEWS       do reason = "MAX_SHADOW_VIEWS reached"
+    }
+    imgui.BeginDisabled(reason != nil)
+    imgui.Checkbox("Casts shadows", &light.casts_shadows)
+    imgui.EndDisabled()
+    if reason != nil do imgui.SetItemTooltipUnformatted(reason)
 }
 
 @(private="file")

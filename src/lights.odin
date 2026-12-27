@@ -31,7 +31,8 @@ Spot_Light :: struct {
     intensity:   f32,    // brightness at a distance of 1 unit
     range:       f32,    // fades to exactly zero here; must be > 0
     inner_angle: f32,    // 0 <= inner_angle <= outer_angle
-    outer_angle: f32,    // at most a quarter turn (90 degrees)
+    outer_angle: f32,    // at most a quarter turn (90 degrees), or MAX_SHADOW_OUTER_ANGLE if it casts shadows
+    casts_shadows: bool, // off by default: it takes one of the MAX_SHADOW_VIEWS, and draws the scene once more
 }
 
 // The sun (or moon): parallel light from infinitely far away. Not a component,
@@ -177,6 +178,24 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_cent
                 entity, light.inner_angle, light.outer_angle)
         }
 
+        direction := linalg.normalize(linalg.mul(transform.rotation, [3]f32{0, 0, -1}))
+
+        // A light that casts shadows takes the next free shadow view
+        first_shadow_view: i32 = -1
+        if light.casts_shadows {
+            if light.outer_angle > MAX_SHADOW_OUTER_ANGLE {
+                log.panicf("gather_lights: %v has a Spot_Light that casts shadows, but its outer angle (%v radians) is over MAX_SHADOW_OUTER_ANGLE",
+                    entity, light.outer_angle)
+            }
+            if data.num_shadow_views >= MAX_SHADOW_VIEWS {
+                log.panicf("gather_lights: the lights need more than MAX_SHADOW_VIEWS (%d) shadow views", MAX_SHADOW_VIEWS)
+            }
+            first_shadow_view = i32(data.num_shadow_views)
+            data.shadow_views[data.num_shadow_views] = spot_view_projection(transform.position, direction,
+                light.outer_angle, light.range)
+            data.num_shadow_views += 1
+        }
+
         // Maps cos(outer_angle) to 0 and cos(inner_angle) to 1.
         // max: equal angles give a hard edge, not a division by zero.
         cos_outer := math.cos(light.outer_angle)
@@ -187,9 +206,9 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_cent
             range       = light.range,
             color       = light.color * light.intensity,
             cone_scale  = scale,
-            direction   = linalg.normalize(linalg.mul(transform.rotation, [3]f32{0, 0, -1})),
+            direction   = direction,
             cone_offset = -cos_outer * scale,
-            first_shadow_view = -1,
+            first_shadow_view = first_shadow_view,
         }
         data.global.num_lights += 1
     }

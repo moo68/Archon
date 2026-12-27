@@ -17,6 +17,11 @@ SUN_DISTANCE      :: 20
 // the number of views a point light needs.
 MAX_SHADOW_VIEWS     :: 36
 SHADOW_VIEW_MAP_SIZE :: 1024 // width and height of each layer
+SHADOW_VIEW_NEAR     :: 0.05 // objects closer to the light than this cast no shadow
+
+// The widest cone (center to edge) a spot light can have and still cast shadows.
+// The projection breaks at 90 degrees, and gets blurry well before that.
+MAX_SHADOW_OUTER_ANGLE :: 75 * math.RAD_PER_DEG
 
 Shadow_Maps :: struct {
     sun_texture:  ^sdl.GPUTexture,
@@ -81,11 +86,29 @@ orthographic :: proc(width, height, near, far: f32) -> (m: matrix[4,4]f32) {
     return
 }
 
+// An "up" for a view that looks along direction (normalized). WORLD_UP, unless the
+// view looks (almost) straight up or down: then WORLD_UP can't compute "right".
+view_up :: proc(direction: [3]f32) -> [3]f32 {
+    return WORLD_UP if abs(direction.y) < 0.99 else [3]f32{0, 0, -1}
+}
+
+// World space to a spot light's shadow map: a pyramid just wide enough to hold the
+// light's cone. direction must be normalized.
+spot_view_projection :: proc(position, direction: [3]f32, outer_angle, range: f32) -> matrix[4,4]f32 {
+    // outer_angle is center to edge, and a field of view is edge to edge.
+    // max and min: a very narrow cone or very short range still gives a valid projection.
+    fov  := 2 * max(outer_angle, 1 * math.RAD_PER_DEG)
+    near := min(SHADOW_VIEW_NEAR, range / 2)
+
+    projection := perspective(fov, 1, near, range) // nothing past range is lit, so nothing there needs a shadow
+    view := linalg.matrix4_look_at_f32(position, position + direction, view_up(direction))
+    return projection * view
+}
+
 // World space to the shadow map: a box around center, seen from the sun.
 // direction must be normalized.
 sun_view_projection :: proc(direction, center: [3]f32) -> matrix[4,4]f32 {
-    // If the sun is pointing down vertically, WORLD_UP can't compute "right"
-    up := WORLD_UP if abs(direction.y) < 0.99 else [3]f32{0, 0, -1}
+    up := view_up(direction)
 
     // Move the box only in whole-texel steps along the map's own axes. Otherwise
     // the scene lands on the texels differently every time the camera moves, and
