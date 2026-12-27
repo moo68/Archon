@@ -55,6 +55,7 @@ Shader_Handle   :: distinct u32
 Material_Handle :: distinct u32
 Model_Handle    :: distinct u32
 
+NUM_FRAME_TEXTURES    :: 2 // the shadow maps, in the slots before the material's textures
 MAX_MATERIAL_TEXTURES :: 4
 MAX_MATERIAL_PARAMS   :: 128
 
@@ -69,7 +70,7 @@ Mesh :: struct {
 Shader :: struct {
     fill_pipeline, wireframe_pipeline: ^sdl.GPUGraphicsPipeline,
     attributes:   Vertex_Attributes, // vertex attributes the shader reads; a mesh must have all of them
-    num_textures: u32,               // fragment samplers the shader declares
+    num_textures: u32,               // textures a material must supply
     params_size:  u32,               // byte size of its Material_Params cbuffer (0 = none)
 }
 
@@ -119,7 +120,8 @@ Model :: struct {
 // Loads build/shaders/<name>.vert.spv and <name>.frag.spv (as produced by run.sh)
 // and creates fill + wireframe pipelines from them.
 // Every shader follows the uniform slot convention in include/common.hlsl,
-// so every vertex stage gets 2 uniform buffers and every fragment stage gets 3.
+// so every vertex stage gets 2 uniform buffers, and every fragment stage gets 3
+// and the same number of textures.
 // attributes must match the [[vk::location(N)]] inputs the vertex stage declares.
 add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, num_textures: u32,
     params_size: u32, double_sided := false) -> Shader_Handle {
@@ -130,7 +132,7 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
     frag_path := fmt.ctprintf("shaders/%s.frag.spv", name)
     vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
     frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main", num_uniform_buffers = 3,
-        num_samplers = num_textures + 1) // + 1: slot 0 is the shadow map
+        num_samplers = NUM_FRAME_TEXTURES + MAX_MATERIAL_TEXTURES)
 
     shader := Shader{attributes = attributes, num_textures = num_textures, params_size = params_size}
     shader.fill_pipeline = create_pipeline(r, {
@@ -165,6 +167,7 @@ add_material :: proc(r: ^Renderer, shader: Shader_Handle, textures: []Texture_Ha
     assert(len(textures) == int(s.num_textures), "add_material: wrong number of textures for the shader")
 
     m := Material{shader = shader, params_type = T}
+    for &texture in m.textures do texture = r.white_texture // every slot must have something bound
     copy(m.textures[:], textures)
     mem.copy(&m.params, &params, size_of(T))
     append(&r.materials, m)

@@ -177,7 +177,7 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
     if imgui.TreeNode("Shadow map") {
         if r.sun.intensity > 0 {
             size := imgui.GetContentRegionAvail().x
-            imgui.Image({_TexID = imgui.TextureID(uintptr(r.shadow_map.texture))}, {size, size})
+            imgui.Image({_TexID = imgui.TextureID(uintptr(r.shadow_maps.sun_texture))}, {size, size})
         } else {
             ui_text("Not drawn: the sun's intensity is 0")
         }

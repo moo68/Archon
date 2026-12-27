@@ -11,9 +11,11 @@
 //       fragment = Material_Params (shader-specific; each shader declares its own)
 //   b2: fragment = Light_Uniforms (pushed once per frame; declared in lighting.hlsl)
 //
-// Fragment texture slot convention (space2; a texture and its sampler share a number):
-//   t0/s0: the shadow map (bound once per frame by render_frame)
-//   t1/s1 and up: the material's textures
+// Fragment texture slot convention (space2; a texture and its sampler share a number).
+// The same in every shader, whether or not it reads them all:
+//   t0/s0:            the sun's shadow map (bound once per frame by render_frame)
+//   t1/s1:            the shadow views' maps, one layer per view (also once per frame)
+//   t2/s2 to t5/s5:   the material's textures (unused ones are the white texture)
 //
 // Naming: "uniforms" are supplied by the renderer, "params" by a material.
 //

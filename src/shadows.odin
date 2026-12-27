@@ -5,32 +5,38 @@ import "core:math"
 import "core:math/linalg"
 import sdl "vendor:sdl3"
 
-SHADOW_MAP_SIZE   :: 4096
+SUN_MAP_SIZE      :: 4096
 SHADOW_BIAS_SLOPE :: 2
 SUN_NEAR_PLANE    :: 0
 SUN_FAR_PLANE     :: 40
 SUN_BOX_SIZE      :: 24
 SUN_DISTANCE      :: 20
 
-Shadow_Map :: struct {
-    texture:  ^sdl.GPUTexture,
-    pipeline: ^sdl.GPUGraphicsPipeline,
-    sampler:  ^sdl.GPUSampler,
+// A shadow view is one direction a light looks in: a matrix, plus the layer of
+// view_texture that it's drawn into. All lights share this many. Divisible by 6,
+// the number of views a point light needs.
+MAX_SHADOW_VIEWS     :: 36
+SHADOW_VIEW_MAP_SIZE :: 1024 // width and height of each layer
+
+Shadow_Maps :: struct {
+    sun_texture:  ^sdl.GPUTexture,
+    view_texture: ^sdl.GPUTexture, // an array: layer i belongs to shadow view i
+    pipeline:     ^sdl.GPUGraphicsPipeline,
+    sampler:      ^sdl.GPUSampler,
 }
 
-create_shadow_map   :: proc(r: ^Renderer) -> Shadow_Map {
-    shadow_map : Shadow_Map
-
-    depth_texture := create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
-            SHADOW_MAP_SIZE, SHADOW_MAP_SIZE)
-    shadow_map.texture = depth_texture
+create_shadow_maps :: proc(r: ^Renderer) -> (shadow_maps: Shadow_Maps) {
+    shadow_maps.sun_texture = create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
+        SUN_MAP_SIZE, SUN_MAP_SIZE)
+    shadow_maps.view_texture = create_depth_texture(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
+        SHADOW_VIEW_MAP_SIZE, SHADOW_VIEW_MAP_SIZE, MAX_SHADOW_VIEWS)
 
     vert_path : cstring = "shaders/shadow_map.vert.spv"
     frag_path : cstring = "shaders/shadow_map.frag.spv"
     vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
     frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main")
 
-    shadow_map.pipeline = create_pipeline(r, {
+    shadow_maps.pipeline = create_pipeline(r, {
         vertex_stage     = vert_stage,
         fragment_stage   = frag_stage,
         attributes       = {.Position},
@@ -38,7 +44,7 @@ create_shadow_map   :: proc(r: ^Renderer) -> Shadow_Map {
         depth_bias_slope = SHADOW_BIAS_SLOPE,
     })
 
-    shadow_map.sampler = sdl.CreateGPUSampler(r.device, {
+    shadow_maps.sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,
         mag_filter     = .LINEAR,
         mipmap_mode    = .LINEAR,
@@ -48,18 +54,19 @@ create_shadow_map   :: proc(r: ^Renderer) -> Shadow_Map {
         enable_compare = true,
         compare_op     = .LESS_OR_EQUAL,
     })
-    if shadow_map.sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
+    if shadow_maps.sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
 
     sdl.ReleaseGPUShader(r.device, vert_stage)
     sdl.ReleaseGPUShader(r.device, frag_stage)
 
-    return shadow_map
+    return
 }
 
-destroy_shadow_map :: proc(device: ^sdl.GPUDevice, shadow_map: Shadow_Map) {
-    sdl.ReleaseGPUSampler(device, shadow_map.sampler)
-    sdl.ReleaseGPUGraphicsPipeline(device, shadow_map.pipeline)
-    sdl.ReleaseGPUTexture(device, shadow_map.texture)
+destroy_shadow_maps :: proc(device: ^sdl.GPUDevice, shadow_maps: Shadow_Maps) {
+    sdl.ReleaseGPUSampler(device, shadow_maps.sampler)
+    sdl.ReleaseGPUGraphicsPipeline(device, shadow_maps.pipeline)
+    sdl.ReleaseGPUTexture(device, shadow_maps.view_texture)
+    sdl.ReleaseGPUTexture(device, shadow_maps.sun_texture)
 }
 
 // Like perspective, but the visible space is a box (width x height, from near to
@@ -85,7 +92,7 @@ sun_view_projection :: proc(direction, center: [3]f32) -> matrix[4,4]f32 {
     // shadow edges crawl.
     shadow_map_right := linalg.normalize(linalg.cross(direction, up))
     shadow_map_up    := linalg.cross(shadow_map_right, direction)
-    texel_size       := f32(SUN_BOX_SIZE) / SHADOW_MAP_SIZE // world units
+    texel_size       := f32(SUN_BOX_SIZE) / SUN_MAP_SIZE // world units
     x := linalg.dot(center, shadow_map_right)
     y := linalg.dot(center, shadow_map_up)
     center := center // parameters can't be assigned to
@@ -105,13 +112,13 @@ render_shadow_map :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, s
     if sun_direction == {0, 0, 0} do return
 
     depth_target := sdl.GPUDepthStencilTargetInfo{
-        texture          = r.shadow_map.texture,
+        texture          = r.shadow_maps.sun_texture,
         clear_depth      = 1.0,
         load_op          = .CLEAR,
         store_op         = .STORE,
         stencil_load_op  = .DONT_CARE,
         stencil_store_op = .DONT_CARE,
-        cycle            = true,
+        cycle            = false, // true would keep a second copy of the texture in memory, for overlapping frames
     }
     render_pass := sdl.BeginGPURenderPass(command_buffer, nil, 0, &depth_target)
 
@@ -120,7 +127,7 @@ render_shadow_map :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, s
     }
     sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
 
-    sdl.BindGPUGraphicsPipeline(render_pass, r.shadow_map.pipeline)
+    sdl.BindGPUGraphicsPipeline(render_pass, r.shadow_maps.pipeline)
 
     for renderable, i in renderables.components {
         entity    := renderables.entities[i]

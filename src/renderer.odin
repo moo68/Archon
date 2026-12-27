@@ -62,7 +62,7 @@ Renderer :: struct {
     // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
     sun:           Directional_Light, // zero intensity (the default) = no sun
     ambient_light: [3]f32,            // light that reaches every surface equally, even in shadow
-    shadow_map:    Shadow_Map,
+    shadow_maps:   Shadow_Maps,
 
 
     // Asset storage, indexed by handle. Nothing is ever removed.
@@ -105,7 +105,7 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
         r.depth_format = .D16_UNORM
     }
 
-    r.shadow_map = create_shadow_map(&r)
+    r.shadow_maps = create_shadow_maps(&r)
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,     // .NEAREST for pixel art
@@ -149,7 +149,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
     sdl.ReleaseGPUSampler(device, r.default_sampler)
 
     sdl.ReleaseWindowFromGPUDevice(device, r.window)
-    destroy_shadow_map(device, r.shadow_map)
+    destroy_shadow_maps(device, r.shadow_maps)
     sdl.DestroyGPUDevice(device)
     sdl.DestroyWindow(r.window)
     sdl.Quit()
@@ -214,9 +214,12 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
         lights := lights // parameters aren't addressable
         sdl.PushGPUFragmentUniformData(command_buffer, 2, &lights, size_of(lights))
 
-        // Texture slot 0 is the shadow map in every shader; material textures start at slot 1
-        shadow_binding := sdl.GPUTextureSamplerBinding{texture = r.shadow_map.texture, sampler = r.shadow_map.sampler}
-        sdl.BindGPUFragmentSamplers(render_pass, 0, &shadow_binding, 1)
+        // The first texture slots are the shadow maps in every shader; the material's textures follow
+        shadow_bindings := [NUM_FRAME_TEXTURES]sdl.GPUTextureSamplerBinding{
+            {texture = r.shadow_maps.sun_texture,  sampler = r.shadow_maps.sampler},
+            {texture = r.shadow_maps.view_texture, sampler = r.shadow_maps.sampler},
+        }
+        sdl.BindGPUFragmentSamplers(render_pass, 0, &shadow_bindings[0], NUM_FRAME_TEXTURES)
 
         for renderable, i in renderables.components {
             entity    := renderables.entities[i]
@@ -232,13 +235,11 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Uniform
 
             sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe_pipeline if r.show_wireframe else shader.fill_pipeline)
 
-            if shader.num_textures > 0 {
-                bindings: [MAX_MATERIAL_TEXTURES]sdl.GPUTextureSamplerBinding
-                for i in 0..<shader.num_textures {
-                    bindings[i] = {texture = r.textures[mat.textures[i]], sampler = r.default_sampler}
-                }
-                sdl.BindGPUFragmentSamplers(render_pass, 1, &bindings[0], shader.num_textures)
+            bindings: [MAX_MATERIAL_TEXTURES]sdl.GPUTextureSamplerBinding
+            for texture, i in mat.textures {
+                bindings[i] = {texture = r.textures[texture], sampler = r.default_sampler}
             }
+            sdl.BindGPUFragmentSamplers(render_pass, NUM_FRAME_TEXTURES, &bindings[0], MAX_MATERIAL_TEXTURES)
 
             sdl.PushGPUVertexUniformData(command_buffer, 1, &object, size_of(object))
             if shader.params_size > 0 {
@@ -266,15 +267,16 @@ perspective :: proc(fovy, aspect, near, far: f32) -> (m: matrix[4,4]f32) {
     return
 }
 
+// More than one layer makes it a texture array: separate images of the same size in one texture.
 create_depth_texture :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, usage: sdl.GPUTextureUsageFlags,
-    width, height: u32) -> ^sdl.GPUTexture {
+    width, height: u32, num_layers: u32 = 1) -> ^sdl.GPUTexture {
     texture := sdl.CreateGPUTexture(device, {
-        type                 = .D2,
+        type                 = .D2_ARRAY if num_layers > 1 else .D2,
         format               = format,
         usage                = usage,
         width                = width,
         height               = height,
-        layer_count_or_depth = 1,
+        layer_count_or_depth = num_layers,
         num_levels           = 1,
     })
     if texture == nil do log.panicf("Failed to create depth texture! %s", sdl.GetError())

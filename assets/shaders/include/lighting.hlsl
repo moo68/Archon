@@ -30,8 +30,8 @@ cbuffer Light_Uniforms : register(b2, space3) {
     GPU_Light lights[MAX_LIGHTS];
 };
 
-Texture2D              shadow_map     : register(t0, space2);
-SamplerComparisonState shadow_sampler : register(s0, space2);
+Texture2D              sun_shadow_map     : register(t0, space2);
+SamplerComparisonState sun_shadow_sampler : register(s0, space2);
 
 struct Surface {
     float3 position;   // world space
@@ -78,14 +78,14 @@ float sun_visibility(float3 world_position) {
     if (any(uv < 0.0) || any(uv > 1.0) || sun_position.z > 1.0) return 1.0;
 
     float width, height;
-    shadow_map.GetDimensions(width, height);
+    sun_shadow_map.GetDimensions(width, height);
     float2 texel_size = 1.0 / float2(width, height);
 
     float total_visibility = 0;
     for (int x = -2; x <= 2; x++) {
         for (int y = -2; y <= 2; y++) {
             float2 coordinates = uv + float2(x, y) * texel_size;
-            total_visibility += shadow_map.SampleCmpLevelZero(shadow_sampler, coordinates, sun_position.z);
+            total_visibility += sun_shadow_map.SampleCmpLevelZero(sun_shadow_sampler, coordinates, sun_position.z);
         }
     }
 
