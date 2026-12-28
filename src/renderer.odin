@@ -30,6 +30,7 @@ Pipeline_Desc :: struct {
     wireframe, double_sided: bool,
     depth_only:              bool, // draws no color (shadow maps, SSAO's depth)
     no_depth:                bool, // doesn't test or write depth (full-screen passes)
+    depth_read_only:         bool, // tests depth, but doesn't write it (the sky)
     additive:                bool, // adds its color to what's in the target, instead of replacing it
     depth_bias_slope: f32,
 }
@@ -98,6 +99,7 @@ Renderer :: struct {
     // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
     sun:           Directional_Light, // zero intensity (the default) = no sun
     ambient_light: [3]f32,            // light that reaches every surface equally, even in shadow
+    skybox:        Skybox,            // no texture (the default) = black
     shadow_maps:   Shadow_Maps,
     light_buffers: Light_Buffers,     // refilled every frame from Light_Data
 
@@ -147,6 +149,7 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
 
     r.shadow_maps    = create_shadow_maps(&r)
     r.ssao           = create_ssao_pipelines(&r)
+    r.skybox         = create_skybox(&r)
     r.light_buffers  = create_light_buffers(r.device)
     r.post           = create_post_process(&r)
     r.bloom_strength = 0.05
@@ -222,6 +225,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
     destroy_light_buffers(device, r.light_buffers)
     destroy_shadow_maps(device, r.shadow_maps)
     destroy_ssao_pipelines(device, r.ssao)
+    destroy_skybox(device, r.skybox)
     sdl.DestroyGPUDevice(device)
     sdl.DestroyWindow(r.window)
     sdl.Quit()
@@ -339,6 +343,9 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
             draw_mesh(render_pass, r.meshes[renderable.mesh], shader.attributes)
         }
 
+        // Last, so it only costs anything where nothing else was drawn
+        if r.skybox.texture != nil do draw_skybox(command_buffer, render_pass, r, cam, projection)
+
         sdl.EndGPURenderPass(render_pass)
 
         if r.bloom_strength > 0 do render_bloom(command_buffer, r)
@@ -436,8 +443,9 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
         multisample_state = {sample_count = desc.sample_count},
         depth_stencil_state = {
             enable_depth_test  = !desc.no_depth,
-            enable_depth_write = !desc.no_depth,
-            compare_op         = .LESS,
+            enable_depth_write = !desc.no_depth && !desc.depth_read_only,
+            // OR_EQUAL: the sky is exactly as far away as an empty pixel
+            compare_op         = .LESS_OR_EQUAL if desc.depth_read_only else .LESS,
         },
         target_info = {
             num_color_targets         = 0 if desc.depth_only else 1,

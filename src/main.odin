@@ -84,6 +84,15 @@ main :: proc() {
     renderer.ambient_light = {0.2, 0.23, 0.3} // most of it is in shadow, so it needs far more than scene 1
     renderer.sun = {direction = {0.25, -1, 0.12}, color = {1, 0.95, 0.85}, intensity = 2, casts_shadows = true}
 
+    renderer.skybox.texture = load_cube_map(renderer.device, {
+        .POSITIVEX = "../assets/textures/skybox/right.png",
+        .NEGATIVEX = "../assets/textures/skybox/left.png",
+        .POSITIVEY = "../assets/textures/skybox/top.png",
+        .NEGATIVEY = "../assets/textures/skybox/bottom.png",
+        .POSITIVEZ = "../assets/textures/skybox/front.png",
+        .NEGATIVEZ = "../assets/textures/skybox/back.png",
+    })
+
     sponza_model := add_model(&renderer, "../assets/models/sponza/Sponza.gltf", lit)
     add_model_entities(&registry, &renderer, sponza_model, make_transform(position = {0, 0, 0}))
 
