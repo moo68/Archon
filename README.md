@@ -10,7 +10,7 @@
 
 Archon is a forward renderer written in Odin with SDL_GPU. It uses a sparse-set entity component system.
 
-Some images below:
+## Image Gallery
 <p align="center">
   <img src="assets/archon_v0_2_0.png" alt="Archon v0.2.0" width="900">
   <br>
