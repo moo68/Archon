@@ -156,19 +156,20 @@ render_shadow_maps :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, 
     transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
     if lights.global.sun_casts_shadows {
-        render_shadow_map(command_buffer, r, r.shadow_maps.sun_texture, 0, lights.global.sun_view_projection,
-            transforms, renderables)
+        render_depth(command_buffer, r, r.shadow_maps.sun_texture, 0, r.shadow_maps.pipeline,
+            lights.global.sun_view_projection, transforms, renderables)
     }
     for i in 0..<lights.num_shadow_views {
-        render_shadow_map(command_buffer, r, r.shadow_maps.view_texture, i, lights.shadow_views[i],
-            transforms, renderables)
+        render_depth(command_buffer, r, r.shadow_maps.view_texture, i, r.shadow_maps.pipeline,
+            lights.shadow_views[i], transforms, renderables)
     }
 }
 
 // Draws the depth of every renderable into one layer of texture, as seen through
 // view_projection. One render pass.
-render_shadow_map :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, texture: ^sdl.GPUTexture, layer: u32,
-    view_projection: matrix[4,4]f32, transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
+render_depth :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, texture: ^sdl.GPUTexture, layer: u32,
+    pipeline: ^sdl.GPUGraphicsPipeline, view_projection: matrix[4,4]f32, transforms: ^Sparse_Set(Transform),
+    renderables: ^Sparse_Set(Renderable)) {
 
     depth_target := sdl.GPUDepthStencilTargetInfo{
         texture          = texture,
@@ -189,12 +190,12 @@ render_shadow_map :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, t
     }
     sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
 
-    sdl.BindGPUGraphicsPipeline(render_pass, r.shadow_maps.pipeline)
+    sdl.BindGPUGraphicsPipeline(render_pass, pipeline)
 
     for renderable, i in renderables.components {
         entity    := renderables.entities[i]
         transform := get_component(transforms, entity)
-        if transform == nil do log.panicf("render_shadow_map: %v has a Renderable but no Transform", entity)
+        if transform == nil do log.panicf("render_depth: %v has a Renderable but no Transform", entity)
 
         object := Object_Uniforms{
             model = transform_matrix(transform^),

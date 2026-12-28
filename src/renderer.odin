@@ -28,7 +28,7 @@ Pipeline_Desc :: struct {
     color_format:            sdl.GPUTextureFormat, // of the texture it draws into; unused if depth_only
     sample_count:            sdl.GPUSampleCount,   // must match the textures it draws into; 1 if left out
     wireframe, double_sided: bool,
-    depth_only:              bool, // draws no color (shadow maps)
+    depth_only:              bool, // draws no color (shadow maps, SSAO's depth)
     no_depth:                bool, // doesn't test or write depth (full-screen passes)
     additive:                bool, // adds its color to what's in the target, instead of replacing it
     depth_bias_slope: f32,
@@ -50,8 +50,10 @@ FAR_PLANE  :: 100.0
 // Fixed-size textures (e.g. shadow maps) do NOT belong here.
 // The swapchain texture is also a render target, but SDL owns it and it
 // changes every frame, so it's acquired per frame instead of stored here.
-// Example of a future addition: SSAO's textures.
 Render_Targets :: struct {
+    // The scene's depth again, with 1 sample per pixel, so SSAO's shaders can read it
+    ssao_depth_texture: ^sdl.GPUTexture,
+
     // The scene is drawn into these two, with SCENE_SAMPLE_COUNT samples per pixel. They're
     // only needed during its pass: shaders can't read multisampled textures.
     msaa_color_texture: ^sdl.GPUTexture, // in HDR_FORMAT
@@ -86,6 +88,7 @@ Renderer :: struct {
     tonemap_curve:   Tonemap_Curve,    // how colors too bright for the screen are made to fit
     post:            Post_Process,     // what happens between the finished scene and the screen
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
+    ssao:            SSAO_Pipelines,   // screen space ambient occlusion
 
     // Scene-wide lighting. Per scene, like the assets below, so it moves out with them.
     sun:           Directional_Light, // zero intensity (the default) = no sun
@@ -138,6 +141,7 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     }
 
     r.shadow_maps    = create_shadow_maps(&r)
+    r.ssao           = create_ssao_pipelines(&r)
     r.light_buffers  = create_light_buffers(r.device)
     r.post           = create_post_process(&r)
     r.bloom_strength = 0.05
@@ -209,6 +213,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
     destroy_post_process(device, r.post)
     destroy_light_buffers(device, r.light_buffers)
     destroy_shadow_maps(device, r.shadow_maps)
+    destroy_ssao_pipelines(device, r.ssao)
     sdl.DestroyGPUDevice(device)
     sdl.DestroyWindow(r.window)
     sdl.Quit()
@@ -234,12 +239,20 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
     // The swapchain texture is nil when there's nothing to draw to (e.g. the window is minimized).
     // The command buffer must still be submitted.
     if swapchain_texture != nil {
+        // Camera owns the view; the renderer owns the projection, since it knows the aspect ratio
+        aspect          := f32(swapchain_w) / f32(swapchain_h)
+        projection      := perspective(cam.fov, aspect, NEAR_PLANE, FAR_PLANE)
+        view_projection := projection * camera_view_matrix(cam)
+
         // Make sure the render targets match the swapchain size
         ensure_render_targets(r, swapchain_w, swapchain_h)
 
         upload_light_buffers(command_buffer, r.device, r.light_buffers, lights)
 
         render_shadow_maps(command_buffer, r, lights, transforms, renderables)
+
+        render_depth(command_buffer, r, r.targets.ssao_depth_texture, 0, r.ssao.depth_pipeline,
+            view_projection, transforms, renderables)
 
         // The scene, drawn with several samples per pixel. When the pass ends, RESOLVE
         // averages them into scene_texture, and the samples are thrown away.
@@ -262,11 +275,9 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
         render_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, &depth_target)
 
         // Frame uniforms: pushed once, and stay in effect for every draw in this command buffer.
-        // Camera owns the view; the renderer owns the projection, since it knows the aspect ratio.
-        aspect     := f32(swapchain_w) / f32(swapchain_h)
-        projection := perspective(cam.fov, aspect, NEAR_PLANE, FAR_PLANE)
+        // render_depth pushes its own to the same slot, so this must come after it.
         frame := Frame_Uniforms{
-            view_projection = projection * camera_view_matrix(cam),
+            view_projection = view_projection,
             camera_position = cam.position,
             time            = time,
         }
@@ -318,6 +329,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         if r.bloom_strength > 0 do render_bloom(command_buffer, r)
         render_tonemap(command_buffer, r, swapchain_texture)
+        render_TEMPORARY_normals(command_buffer, r, swapchain_texture, projection) // TEMPORARY
 
         render_debug_ui(command_buffer, swapchain_texture)
     }
@@ -450,6 +462,7 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
     if targets.scene_texture != nil && targets.width == width && targets.height == height do return
 
     destroy_render_targets(r.device, targets^)
+    targets.ssao_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER}, width, height)
     targets.msaa_color_texture = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET}, width, height,
         sample_count = SCENE_SAMPLE_COUNT)
     targets.msaa_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height,
@@ -463,6 +476,7 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
 }
 
 destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) {
+    if targets.ssao_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.ssao_depth_texture)
     if targets.msaa_color_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_color_texture)
     if targets.msaa_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_depth_texture)
     if targets.scene_texture != nil      do sdl.ReleaseGPUTexture(device, targets.scene_texture)

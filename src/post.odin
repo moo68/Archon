@@ -65,7 +65,6 @@ destroy_post_process :: proc(device: ^sdl.GPUDevice, post: Post_Process) {
 }
 
 // A pipeline that runs a fragment shader over a whole target of the given format.
-@(private="file")
 create_fullscreen_pipeline :: proc(r: ^Renderer, frag_path: cstring, target_format: sdl.GPUTextureFormat,
     num_textures: u32, num_uniform_buffers: u32 = 0, additive := false) -> ^sdl.GPUGraphicsPipeline {
 
