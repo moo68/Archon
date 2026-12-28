@@ -26,3 +26,8 @@ perf.data*
 
 # Architecture scratchpad (local only, not for the repo)
 CLAUDE.md
+
+# Sponza (51 MB, with its own license). To get it, put the contents of this folder in
+# assets/models/sponza/:
+# https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza/glTF
+/assets/models/sponza/

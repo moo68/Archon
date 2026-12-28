@@ -54,11 +54,16 @@ main :: proc() {
     duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit)
     gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", lit)
 
-    // Starting light: without any, everything lit is black
+    // THE SCENE. Each block below is a complete one: its light, entities and camera.
+    // Exactly one must be active. To switch, comment one out and uncomment the other,
+    // by changing the lines around them: "/*" and "*/" comment a block out, and
+    // "// /*" and "// */" make it active.
+
+    // Scene 1: the default scene. This ideally really shouldn't change ever.
+    /*
     renderer.ambient_light = {0.03, 0.03, 0.03}
     renderer.sun = {direction = {0.5, -1, -0.6}, color = {1, 0.95, 0.85}, intensity = 0.6, casts_shadows = true}
 
-    // Create the default scene. This ideally really shouldn't change ever.
     floor := add_entity(&registry)
     add_component(&registry.transforms, floor, make_transform(position = {0, 0, 0}, scale = {7, 0.15, 7}))
     add_component(&registry.renderables, floor, Renderable{mesh = cube_mesh, material = checkerboard_lit})
@@ -71,9 +76,22 @@ main :: proc() {
     add_component(&registry.renderables, lamp, Renderable{mesh = cube_mesh, material = lamp_unlit})
     add_component(&registry.point_lights, lamp, Point_Light{color = {1, 1, 1}, intensity = 2, range = 5, casts_shadows = true})
 
-    // Create a camera, input struct, and a clock--all pre-main loop necessities.
     camera := create_camera({0, 1, 6}, fov = 60 * math.RAD_PER_DEG)
+    */
 
+    // Scene 2: Sponza, a large courtyard. Not in git: see .gitignore for where to get it.
+    // /*
+    renderer.ambient_light = {0.2, 0.23, 0.3} // most of it is in shadow, so it needs far more than scene 1
+    renderer.sun = {direction = {0.25, -1, 0.12}, color = {1, 0.95, 0.85}, intensity = 2, casts_shadows = true}
+
+    sponza_model := add_model(&renderer, "../assets/models/sponza/Sponza.gltf", lit)
+    add_model_entities(&registry, &renderer, sponza_model, make_transform(position = {0, 0, 0}))
+
+    camera := create_camera({8, 1.7, 0}, fov = 60 * math.RAD_PER_DEG)
+    rotate_camera(&camera, -90 * math.RAD_PER_DEG, 0) // look down the length of the courtyard
+    // */
+
+    // Create an input struct and a clock--the remaining pre-main loop necessities.
     input: Input
     set_mouse_captured(&input, renderer.window, true)
 
