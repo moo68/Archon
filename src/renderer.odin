@@ -52,8 +52,9 @@ FAR_PLANE  :: 100.0
 // changes every frame, so it's acquired per frame instead of stored here.
 Render_Targets :: struct {
     // The scene's depth again, with 1 sample per pixel, so SSAO's shaders can read it
-    ssao_depth_texture: ^sdl.GPUTexture,
-    ssao_texture:       ^sdl.GPUTexture, // how much ambient light reaches each pixel, in SSAO_FORMAT
+    ssao_depth_texture:   ^sdl.GPUTexture,
+    ssao_texture:         ^sdl.GPUTexture, // how much ambient light reaches each pixel, in SSAO_FORMAT
+    ssao_blurred_texture: ^sdl.GPUTexture, // the same, without the grain
 
     // The scene is drawn into these two, with SCENE_SAMPLE_COUNT samples per pixel. They're
     // only needed during its pass: shaders can't read multisampled textures.
@@ -467,7 +468,8 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
 
     destroy_render_targets(r.device, targets^)
     targets.ssao_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER}, width, height)
-    targets.ssao_texture       = create_render_target(r.device, SSAO_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
+    targets.ssao_texture = create_render_target(r.device, SSAO_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
+    targets.ssao_blurred_texture = create_render_target(r.device, SSAO_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
     targets.msaa_color_texture = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET}, width, height,
         sample_count = SCENE_SAMPLE_COUNT)
     targets.msaa_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height,
@@ -482,7 +484,8 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
 
 destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) {
     if targets.ssao_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.ssao_depth_texture)
-    if targets.ssao_texture != nil       do sdl.ReleaseGPUTexture(device, targets.ssao_texture)
+    if targets.ssao_texture != nil do sdl.ReleaseGPUTexture(device, targets.ssao_texture)
+    if targets.ssao_blurred_texture != nil do sdl.ReleaseGPUTexture(device, targets.ssao_blurred_texture)
     if targets.msaa_color_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_color_texture)
     if targets.msaa_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_depth_texture)
     if targets.scene_texture != nil      do sdl.ReleaseGPUTexture(device, targets.scene_texture)
