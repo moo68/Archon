@@ -64,6 +64,12 @@ if (( build_only )); then
     exit 0
 fi
 
+# macOS has no Vulkan of its own: MoltenVK runs it on top of Metal. SDL doesn't look in
+# Homebrew's folder by itself.
+if [[ "$(uname -s)" == Darwin ]]; then
+    export SDL_VULKAN_LIBRARY="$(brew --prefix)/lib/libMoltenVK.dylib"
+fi
+
 # Run from build/ so relative paths like "shaders/lit.vert.spv" resolve.
 cd "$BUILD_DIR"
 exec ./archon

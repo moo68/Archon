@@ -21,3 +21,26 @@ Some images below:
   <br>
   <em><strong>Version 0.4.2</strong> Now with a proper debug menu and working rasterized shadows</em>
 </p>
+
+## Building
+
+`./run.sh` compiles the shaders and the code into `build/`, then runs Archon
+(`--build` to only build, `--release` for an optimized build). It needs
+[Odin](https://odin-lang.org), SDL3 and `glslc` (from shaderc or the Vulkan SDK).
+
+Archon uses SDL_GPU's Vulkan backend on both systems.
+
+**Linux:** install the above, then `./run.sh`.
+
+**macOS** (Apple Silicon) has no Vulkan of its own, so it also needs
+[MoltenVK](https://github.com/KhronosGroup/MoltenVK), which runs Vulkan on top of Metal:
+
+```sh
+brew install odin sdl3 shaderc molten-vk
+./run.sh
+```
+
+**Sponza** isn't in the repo because of its license. To use the Sponza scene in
+`src/main.odin`, put the contents of
+[Khronos's Sponza glTF folder](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza/glTF)
+in `assets/models/sponza/`.
