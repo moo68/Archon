@@ -18,8 +18,6 @@ SSAO_Pipelines :: struct {
     depth_pipeline: ^sdl.GPUGraphicsPipeline, // draws the scene's depth, as seen by the camera
     ssao_pipeline:  ^sdl.GPUGraphicsPipeline, // turns that depth into ssao_texture
     blur_pipeline:  ^sdl.GPUGraphicsPipeline, // removes the grain from that
-
-    TEMPORARY_view_pipeline: ^sdl.GPUGraphicsPipeline,
 }
 
 // Mirrors cbuffer Scene_Depth_Uniforms in assets/shaders/include/scene_depth.hlsl. Change both together.
@@ -32,7 +30,8 @@ SSAO_Uniforms :: struct {
     projection: matrix[4,4]f32,
     radius:     f32,
     bias:       f32,
-    _padding:   [2]f32,
+    strength:   f32,
+    _padding:   f32,
 }
 
 create_ssao_pipelines :: proc(r: ^Renderer) -> (ssao: SSAO_Pipelines) {
@@ -57,14 +56,10 @@ create_ssao_pipelines :: proc(r: ^Renderer) -> (ssao: SSAO_Pipelines) {
     ssao.blur_pipeline = create_fullscreen_pipeline(r, "shaders/ssao_blur.frag.spv", SSAO_FORMAT,
         num_textures = 2, num_uniform_buffers = 1)
 
-    ssao.TEMPORARY_view_pipeline = create_fullscreen_pipeline(r, "shaders/TEMPORARY_ssao_view.frag.spv",
-        r.color_format, num_textures = 1)
-
     return
 }
 
 destroy_ssao_pipelines :: proc(device: ^sdl.GPUDevice, ssao: SSAO_Pipelines) {
-    sdl.ReleaseGPUGraphicsPipeline(device, ssao.TEMPORARY_view_pipeline)
     sdl.ReleaseGPUGraphicsPipeline(device, ssao.blur_pipeline)
     sdl.ReleaseGPUGraphicsPipeline(device, ssao.ssao_pipeline)
     sdl.ReleaseGPUGraphicsPipeline(device, ssao.depth_pipeline)
@@ -83,6 +78,7 @@ render_ssao :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, project
         projection = projection,
         radius     = r.ssao_radius,
         bias       = SSAO_BIAS,
+        strength   = r.ssao_strength,
     }
     sdl.PushGPUFragmentUniformData(command_buffer, 1, &ssao_uniforms, size_of(ssao_uniforms))
 
@@ -114,10 +110,3 @@ render_ssao_pass :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, pi
     sdl.DrawGPUPrimitives(render_pass, 3, 1, 0, 0)
     sdl.EndGPURenderPass(render_pass)
 }
-
-// ==================== TEMPORARY ====================
-// Covers target (the screen) with the blurred occlusion, in gray.
-render_TEMPORARY_ssao_view :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, target: ^sdl.GPUTexture) {
-    render_ssao_pass(command_buffer, r, r.ssao.TEMPORARY_view_pipeline, {r.targets.ssao_blurred_texture}, target)
-}
-// ================== END TEMPORARY ==================

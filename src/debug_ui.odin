@@ -179,6 +179,12 @@ scene_section :: proc(r: ^Renderer, registry: ^Registry) {
         imgui.EndCombo()
     }
 
+    imgui.Checkbox("Ambient occlusion (SSAO)", &r.ssao_enabled)
+    imgui.BeginDisabled(!r.ssao_enabled)
+    imgui.DragFloat("SSAO radius", &r.ssao_radius, 0.005, 0.01, 5, flags = imgui.SliderFlags_AlwaysClamp)
+    imgui.DragFloat("SSAO strength", &r.ssao_strength, 0.01, 0, 5, flags = imgui.SliderFlags_AlwaysClamp)
+    imgui.EndDisabled()
+
     imgui.SeparatorText("Sun")
     // A sun that was never set up has no direction, and gather_lights
     // panics if one gets an intensity. Start it at noon.

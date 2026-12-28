@@ -13,8 +13,8 @@ cbuffer Material_Params : register(b1, space3) {
     float2 _padding;
 };
 
-Texture2D    base_texture : register(t2, space2);
-SamplerState base_sampler : register(s2, space2);
+Texture2D    base_texture : register(t3, space2);
+SamplerState base_sampler : register(s3, space2);
 
 struct VertexInput {
     [[vk::location(0)]] float3 position : TEXCOORD0;
@@ -46,6 +46,7 @@ float4 fragment_main(VertexOutput input) : SV_Target0 {
     Surface surface;
     surface.position   = input.world_position;
     surface.normal     = normalize(input.normal); // interpolation shortens it
+    surface.pixel      = int2(input.position.xy);
     surface.base_color = color.rgb;
     surface.specular   = specular;
     surface.roughness  = roughness;

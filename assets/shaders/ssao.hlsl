@@ -11,8 +11,9 @@ static const float TAU        = 6.2831853; // a full turn, in radians
 // Mirrors SSAO_Uniforms in ssao.odin. Change both together.
 cbuffer SSAO_Uniforms : register(b1, space3) {
     float4x4 projection;
-    float    radius; // of the hemisphere, in world units
-    float    bias;   // how far in front of a point a surface must be to block it, in world units
+    float    radius;   // of the hemisphere, in world units
+    float    bias;     // how far in front of a point a surface must be to block it, in world units
+    float    strength; // 1 = as calculated, higher = darker
 };
 
 // Point number i of a hemisphere with a radius of 1, where +Z is straight up from the surface.
@@ -77,5 +78,5 @@ float fragment_main(float4 screen_position : SV_Position) : SV_Target0 {
         offset = tangent * offset.x + bitangent * offset.y + normal * offset.z; // point it along the normal
         occlusion += point_occlusion(position + offset, position.z);
     }
-    return 1.0 - occlusion / NUM_POINTS;
+    return pow(saturate(1.0 - occlusion / NUM_POINTS), strength); // 1 stays 1, and lower values drop faster
 }

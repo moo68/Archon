@@ -88,7 +88,9 @@ Renderer :: struct {
     bloom_strength:  f32,              // how much of the light spreads out as a glow, 0 to 1. 0 skips the work
     exposure:        f32,              // the scene's brightness is multiplied by this, like a camera's exposure
     tonemap_curve:   Tonemap_Curve,    // how colors too bright for the screen are made to fit
+    ssao_enabled:    bool,             // darken ambient light in corners and creases. Off skips the work
     ssao_radius:     f32,              // how far away things can darken a surface, in world units
+    ssao_strength:   f32,              // 1 = as calculated, higher = darker
     post:            Post_Process,     // what happens between the finished scene and the screen
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
     ssao:            SSAO_Pipelines,   // screen space ambient occlusion
@@ -149,7 +151,9 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     r.post           = create_post_process(&r)
     r.bloom_strength = 0.05
     r.exposure       = 1
+    r.ssao_enabled   = true
     r.ssao_radius    = 0.5
+    r.ssao_strength  = 2
     r.tonemap_curve  = .Khronos_Neutral
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
@@ -255,9 +259,11 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         render_shadow_maps(command_buffer, r, lights, transforms, renderables)
 
-        render_depth(command_buffer, r, r.targets.ssao_depth_texture, 0, r.ssao.depth_pipeline,
-            view_projection, transforms, renderables)
-        render_ssao(command_buffer, r, projection)
+        if r.ssao_enabled {
+            render_depth(command_buffer, r, r.targets.ssao_depth_texture, 0, r.ssao.depth_pipeline,
+                view_projection, transforms, renderables)
+            render_ssao(command_buffer, r, projection)
+        }
 
         // The scene, drawn with several samples per pixel. When the pass ends, RESOLVE
         // averages them into scene_texture, and the samples are thrown away.
@@ -295,12 +301,15 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
         storage_buffers := [NUM_FRAME_STORAGE_BUFFERS]^sdl.GPUBuffer{r.light_buffers.lights, r.light_buffers.shadow_views}
         sdl.BindGPUFragmentStorageBuffers(render_pass, 0, &storage_buffers[0], NUM_FRAME_STORAGE_BUFFERS)
 
-        // The first texture slots are the shadow maps in every shader; the material's textures follow
-        shadow_bindings := [NUM_FRAME_TEXTURES]sdl.GPUTextureSamplerBinding{
+        // The first texture slots are these in every shader; the material's textures follow.
+        // Without SSAO, its texture holds old or undefined data, so all the ambient light arrives instead.
+        ssao_texture := r.targets.ssao_blurred_texture if r.ssao_enabled else r.textures[r.white_texture]
+        frame_bindings := [NUM_FRAME_TEXTURES]sdl.GPUTextureSamplerBinding{
             {texture = r.shadow_maps.sun_texture,  sampler = r.shadow_maps.sampler},
             {texture = r.shadow_maps.view_texture, sampler = r.shadow_maps.sampler},
+            {texture = ssao_texture,               sampler = r.post.sampler},
         }
-        sdl.BindGPUFragmentSamplers(render_pass, 0, &shadow_bindings[0], NUM_FRAME_TEXTURES)
+        sdl.BindGPUFragmentSamplers(render_pass, 0, &frame_bindings[0], NUM_FRAME_TEXTURES)
 
         for renderable, i in renderables.components {
             entity    := renderables.entities[i]
@@ -334,7 +343,6 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         if r.bloom_strength > 0 do render_bloom(command_buffer, r)
         render_tonemap(command_buffer, r, swapchain_texture)
-        render_TEMPORARY_ssao_view(command_buffer, r, swapchain_texture) // TEMPORARY
 
         render_debug_ui(command_buffer, swapchain_texture)
     }

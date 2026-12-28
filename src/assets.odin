@@ -56,7 +56,7 @@ Material_Handle :: distinct u32
 Model_Handle    :: distinct u32
 
 // Every fragment stage has the same slots; see the convention in include/common.hlsl
-NUM_FRAME_TEXTURES        :: 2 // the shadow maps, in the slots before the material's textures
+NUM_FRAME_TEXTURES        :: 3 // the shadow maps and SSAO, in the slots before the material's textures
 MAX_MATERIAL_TEXTURES     :: 4
 NUM_FRAME_STORAGE_BUFFERS :: 2 // lights and shadow views, in the slots after all the textures
 MAX_MATERIAL_PARAMS   :: 128

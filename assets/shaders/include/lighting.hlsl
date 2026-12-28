@@ -1,7 +1,7 @@
 // Blinn-Phong lighting, shared by every lit shader. Fill in a Surface in
 // fragment_main and return shade_surface(surface). Include common.hlsl first.
 //
-//   color = base_color * (ambient + diffuse from each light)
+//   color = base_color * (ambient * SSAO + diffuse from each light)
 //         + specular * highlight from each light
 
 static const float SHADOW_OFFSET_TEXELS = 3.4; // see shadow_normal_offset
@@ -32,8 +32,8 @@ cbuffer Global_Light_Uniforms : register(b2, space3) {
 };
 
 // Storage buffers: like arrays, but without the 4 KB limit of uniforms
-StructuredBuffer<GPU_Light> lights       : register(t6, space2); // the first num_lights are in use
-StructuredBuffer<float4x4>  shadow_views : register(t7, space2); // world space to each view's map
+StructuredBuffer<GPU_Light> lights       : register(t7, space2); // the first num_lights are in use
+StructuredBuffer<float4x4>  shadow_views : register(t8, space2); // world space to each view's map
 
 Texture2D              sun_shadow_map     : register(t0, space2);
 SamplerComparisonState sun_shadow_sampler : register(s0, space2);
@@ -42,9 +42,14 @@ SamplerComparisonState sun_shadow_sampler : register(s0, space2);
 Texture2DArray         shadow_view_maps    : register(t1, space2);
 SamplerComparisonState shadow_view_sampler : register(s1, space2);
 
+// From ssao.hlsl, blurred: how much ambient light reaches each pixel of the screen, 0 to 1.
+// With SSAO off, it's the white texture, which is a single pixel.
+Texture2D<float> ssao_texture : register(t2, space2);
+
 struct Surface {
     float3 position;   // world space
     float3 normal;     // world space, normalized
+    int2   pixel;      // where it is on the screen: SV_Position.xy
     float3 base_color; // diffuse, and also ambient
     float3 specular;   // highlight color
     float  roughness;  // highlight size: 0 = small and sharp, 1 = broad
@@ -155,11 +160,18 @@ uint point_light_side(float3 direction) {
     return direction.z > 0.0 ? 4 : 5;
 }
 
+// How much of the ambient light reaches a pixel, from 0 to 1.
+float ambient_visibility(int2 pixel) {
+    int2 size;
+    ssao_texture.GetDimensions(size.x, size.y);
+    return ssao_texture.Load(int3(min(pixel, size - 1), 0)); // min: for the 1x1 white texture
+}
+
 // All the light leaving the surface toward the camera.
 float3 shade_surface(Surface surface) {
     float3 to_camera = normalize(frame_fs.camera_position - surface.position);
 
-    float3 color = surface.base_color * ambient_light;
+    float3 color = surface.base_color * ambient_light * ambient_visibility(surface.pixel);
 
     // Without a sun, the zero direction makes shade_light return 0
     float3 sunlight = sun_color;
