@@ -365,7 +365,9 @@ create_buffer :: proc(device: ^sdl.GPUDevice, usage: sdl.GPUBufferUsageFlags, si
     return buffer
 }
 
-upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels: [^]u8, tex_w, tex_h: i32) {
+// Copies pixels into the full-size level of a texture. layer is for textures made of
+// several images, like a cube map.
+upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels: [^]u8, tex_w, tex_h: i32, layer: u32 = 0) {
     tex_size : u32 = u32(tex_w * tex_h * 4)
 
     // Create a transfer buffer
@@ -392,7 +394,7 @@ upload_texture :: proc(device: ^sdl.GPUDevice, texture: ^sdl.GPUTexture, pixels:
     copy_pass := sdl.BeginGPUCopyPass(upload_command)
     sdl.UploadToGPUTexture(copy_pass,
         {transfer_buffer = transfer_buffer, offset = 0},
-        {texture = texture, w = u32(tex_w), h = u32(tex_h), d = 1},
+        {texture = texture, layer = layer, w = u32(tex_w), h = u32(tex_h), d = 1},
         false,
     )
     sdl.EndGPUCopyPass(copy_pass)
@@ -440,5 +442,41 @@ create_texture :: proc(device: ^sdl.GPUDevice, pixels: [^]u8, width, height: i32
 
     upload_texture(device, texture, pixels, width, height)
     if num_levels > 1 do generate_mipmaps(device, texture)
+    return texture
+}
+
+// Loads six images into a cube map: a texture that shaders read with a direction instead
+// of a UV. Each image is one side of a cube around the viewer. They must be square, and
+// all the same size. No mipmaps: it's for skies, which are never far away.
+load_cube_map :: proc(device: ^sdl.GPUDevice, file_paths: [sdl.GPUCubeMapFace]cstring) -> ^sdl.GPUTexture {
+    texture: ^sdl.GPUTexture
+    size:    i32
+
+    for file_path, face in file_paths {
+        width, height, channels: i32
+        pixels := stbi.load(file_path, &width, &height, &channels, 4)
+        if pixels == nil do log.panicf("Failed to load cube map image %s! %s", file_path, stbi.failure_reason())
+        defer stbi.image_free(pixels)
+
+        // The first image decides the size
+        if texture == nil {
+            size = width
+            texture = sdl.CreateGPUTexture(device, {
+                type                 = .CUBE,
+                format               = .R8G8B8A8_UNORM_SRGB,
+                usage                = {.SAMPLER},
+                width                = u32(size),
+                height               = u32(size),
+                layer_count_or_depth = len(sdl.GPUCubeMapFace),
+                num_levels           = 1,
+            })
+            if texture == nil do log.panicf("Failed to create cube map! %s", sdl.GetError())
+        }
+        if width != size || height != size {
+            log.panicf("Cube map image %s is %d x %d, but all six must be %d x %d!", file_path, width, height, size, size)
+        }
+
+        upload_texture(device, texture, pixels, width, height, layer = u32(face))
+    }
     return texture
 }

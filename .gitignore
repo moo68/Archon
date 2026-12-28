@@ -31,3 +31,8 @@ CLAUDE.md
 # assets/models/sponza/:
 # https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza/glTF
 /assets/models/sponza/
+
+# The skybox images (LearnOpenGL's; their license isn't confirmed). To get them, put the
+# contents of this zip in assets/textures/skybox/, converted from .jpg to .png:
+# https://learnopengl.com/img/textures/skybox.zip
+/assets/textures/skybox/
