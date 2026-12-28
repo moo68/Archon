@@ -128,7 +128,8 @@ render_bloom_pass :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, p
     sdl.EndGPURenderPass(render_pass)
 }
 
-// Mixes the bloom into the scene, and writes the result to target (the screen), with its colors squeezed to fit by r.tonemap_curve.
+// Mixes the bloom into the scene, and writes the result to target (the screen), with its
+// colors squeezed to fit by r.tonemap_curve.
 render_tonemap :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, target: ^sdl.GPUTexture) {
     color_target := sdl.GPUColorTargetInfo{
         texture  = target,

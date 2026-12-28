@@ -124,7 +124,8 @@ update_debug_ui :: proc(r: ^Renderer, registry: ^Registry, cam: Camera, input: I
 }
 
 // Draws the UI on top of the finished scene, in its own render pass: ImGui's
-// pipeline has no depth buffer. Called by render_frame after the scene's pass.
+// pipeline has no depth buffer. Called by render_frame last, after
+// tonemapping, so exposure, bloom and the curve don't affect it.
 // Overwrites vertex uniform slot 0, so nothing that needs Frame_Uniforms can follow.
 render_debug_ui :: proc(command_buffer: ^sdl.GPUCommandBuffer, target: ^sdl.GPUTexture) {
     draw_data := imgui.GetDrawData()

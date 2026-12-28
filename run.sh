@@ -64,6 +64,6 @@ if (( build_only )); then
     exit 0
 fi
 
-# Run from build/ so relative paths like "shaders/triangle.vert.spv" resolve.
+# Run from build/ so relative paths like "shaders/lit.vert.spv" resolve.
 cd "$BUILD_DIR"
 exec ./archon

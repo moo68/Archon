@@ -1,6 +1,6 @@
 // Engine shader: the last step of a frame. Mixes in the bloom, then turns the HDR image
-// into the colors that go to the screen, which can only show 0 to 1. Post-processing shaders don't include
-// common.hlsl, and have their own texture and uniform slots.
+// into the colors that go to the screen, which can only show 0 to 1. Post-processing
+// shaders don't include common.hlsl, and have their own texture and uniform slots.
 
 Texture2D    scene_texture : register(t0, space2);
 SamplerState scene_sampler : register(s0, space2);

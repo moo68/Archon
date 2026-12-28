@@ -1,17 +1,11 @@
 package main
 
-// The application: startup, the TEMPORARY test scene, the main loop, and
+// The application: startup, the default scene, the main loop, and
 // app-level input bindings. Everything project-specific lives here.
 
 import "core:log"
 import "core:math"
 import "core:math/linalg"
-
-// Material params for textured.hlsl. Mirrors its Material_Params cbuffer.
-// Convention: a shader's params struct is named <Shader_Name>_Params.
-Textured_Params :: struct {
-    tint: [4]f32,
-}
 
 // Fly-camera input tuning (see update_fly_camera)
 CAMERA_MOVE_SPEED :: 5.0    // units per second

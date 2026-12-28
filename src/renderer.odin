@@ -50,7 +50,7 @@ FAR_PLANE  :: 100.0
 // Fixed-size textures (e.g. shadow maps) do NOT belong here.
 // The swapchain texture is also a render target, but SDL owns it and it
 // changes every frame, so it's acquired per frame instead of stored here.
-// Examples of future additons: G-buffer, SSAO.
+// Example of a future addition: SSAO's textures.
 Render_Targets :: struct {
     // The scene is drawn into these two, with SCENE_SAMPLE_COUNT samples per pixel. They're
     // only needed during its pass: shaders can't read multisampled textures.
@@ -137,8 +137,8 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
         log.panicf("GPU does not support SCENE_SAMPLE_COUNT (%v) samples per pixel!", SCENE_SAMPLE_COUNT)
     }
 
-    r.shadow_maps   = create_shadow_maps(&r)
-    r.light_buffers = create_light_buffers(r.device)
+    r.shadow_maps    = create_shadow_maps(&r)
+    r.light_buffers  = create_light_buffers(r.device)
     r.post           = create_post_process(&r)
     r.bloom_strength = 0.05
     r.exposure       = 1
