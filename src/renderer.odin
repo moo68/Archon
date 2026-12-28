@@ -53,6 +53,7 @@ FAR_PLANE  :: 100.0
 Render_Targets :: struct {
     // The scene's depth again, with 1 sample per pixel, so SSAO's shaders can read it
     ssao_depth_texture: ^sdl.GPUTexture,
+    ssao_texture:       ^sdl.GPUTexture, // how much ambient light reaches each pixel, in SSAO_FORMAT
 
     // The scene is drawn into these two, with SCENE_SAMPLE_COUNT samples per pixel. They're
     // only needed during its pass: shaders can't read multisampled textures.
@@ -86,6 +87,7 @@ Renderer :: struct {
     bloom_strength:  f32,              // how much of the light spreads out as a glow, 0 to 1. 0 skips the work
     exposure:        f32,              // the scene's brightness is multiplied by this, like a camera's exposure
     tonemap_curve:   Tonemap_Curve,    // how colors too bright for the screen are made to fit
+    ssao_radius:     f32,              // how far away things can darken a surface, in world units
     post:            Post_Process,     // what happens between the finished scene and the screen
     targets:         Render_Targets,   // own lifetime; created lazily once the swapchain size is known
     ssao:            SSAO_Pipelines,   // screen space ambient occlusion
@@ -146,6 +148,7 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     r.post           = create_post_process(&r)
     r.bloom_strength = 0.05
     r.exposure       = 1
+    r.ssao_radius    = 0.5
     r.tonemap_curve  = .Khronos_Neutral
 
     r.default_sampler = sdl.CreateGPUSampler(r.device, {
@@ -253,6 +256,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         render_depth(command_buffer, r, r.targets.ssao_depth_texture, 0, r.ssao.depth_pipeline,
             view_projection, transforms, renderables)
+        render_ssao(command_buffer, r, projection)
 
         // The scene, drawn with several samples per pixel. When the pass ends, RESOLVE
         // averages them into scene_texture, and the samples are thrown away.
@@ -329,7 +333,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
 
         if r.bloom_strength > 0 do render_bloom(command_buffer, r)
         render_tonemap(command_buffer, r, swapchain_texture)
-        render_TEMPORARY_normals(command_buffer, r, swapchain_texture, projection) // TEMPORARY
+        render_TEMPORARY_ssao_view(command_buffer, r, swapchain_texture) // TEMPORARY
 
         render_debug_ui(command_buffer, swapchain_texture)
     }
@@ -463,6 +467,7 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
 
     destroy_render_targets(r.device, targets^)
     targets.ssao_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER}, width, height)
+    targets.ssao_texture       = create_render_target(r.device, SSAO_FORMAT, {.COLOR_TARGET, .SAMPLER}, width, height)
     targets.msaa_color_texture = create_render_target(r.device, HDR_FORMAT, {.COLOR_TARGET}, width, height,
         sample_count = SCENE_SAMPLE_COUNT)
     targets.msaa_depth_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET}, width, height,
@@ -477,6 +482,7 @@ ensure_render_targets :: proc(r: ^Renderer, width, height: u32) {
 
 destroy_render_targets :: proc(device: ^sdl.GPUDevice, targets: Render_Targets) {
     if targets.ssao_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.ssao_depth_texture)
+    if targets.ssao_texture != nil       do sdl.ReleaseGPUTexture(device, targets.ssao_texture)
     if targets.msaa_color_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_color_texture)
     if targets.msaa_depth_texture != nil do sdl.ReleaseGPUTexture(device, targets.msaa_depth_texture)
     if targets.scene_texture != nil      do sdl.ReleaseGPUTexture(device, targets.scene_texture)
