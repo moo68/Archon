@@ -264,7 +264,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
         render_shadow_maps(command_buffer, r, lights, transforms, renderables)
 
         if r.ssao_enabled {
-            render_depth(command_buffer, r, r.targets.ssao_depth_texture, 0, r.ssao.depth_pipeline,
+            render_depth(command_buffer, r, r.targets.ssao_depth_texture, 0, r.ssao.depth_pipelines,
                 view_projection, transforms, renderables)
             render_ssao(command_buffer, r, projection)
         }

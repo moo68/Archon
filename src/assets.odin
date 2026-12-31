@@ -7,6 +7,7 @@ package main
 import "core:fmt"
 import "core:log"
 import "core:mem"
+import "core:reflect"
 import "core:slice"
 import sdl "vendor:sdl3"
 import stbi "vendor:stb/image"
@@ -107,13 +108,14 @@ Unlit_Params :: struct {
 }
 
 // Params for lit.hlsl and lit_cutout.hlsl, the engine shaders glTF models are drawn with.
-// Mirrors their Material_Params cbuffer.
+// Mirrors their Material_Params cbuffer. The first three fields must stay first, in this
+// order: see check_cutout_params.
 Lit_Params :: struct {
     base_color:   [4]f32, // diffuse, and also ambient
-    specular:     [3]f32, // highlight color
-    roughness:    f32,    // highlight size: 0 = small and sharp, 1 = broad
     uv_scale:     [2]f32, // how many times the texture repeats; 1 = once. Don't leave it 0: that shows a single point of it
     alpha_cutoff: f32,    // lit_cutout skips pixels whose alpha is below this; lit ignores it
+    roughness:    f32,    // highlight size: 0 = small and sharp, 1 = broad
+    specular:     [3]f32, // highlight color
     _padding:     f32,
 }
 
@@ -180,6 +182,7 @@ add_material :: proc(r: ^Renderer, shader: Shader_Handle, textures: []Texture_Ha
     s := r.shaders[shader]
     assert(size_of(T) == int(s.params_size), "add_material: params don't match the shader's params_size")
     assert(len(textures) == int(s.num_textures), "add_material: wrong number of textures for the shader")
+    if s.kind == .Cutout do check_cutout_params(T)
 
     m := Material{shader = shader, params_type = T}
     for &texture in m.textures do texture = r.white_texture // every slot must have something bound
@@ -187,6 +190,28 @@ add_material :: proc(r: ^Renderer, shader: Shader_Handle, textures: []Texture_Ha
     mem.copy(&m.params, &params, size_of(T))
     append(&r.materials, m)
     return Material_Handle(len(r.materials) - 1)
+}
+
+// Shadows and SSAO draw every Cutout material's depth with one shader of their own,
+// shadow_map_cutout.hlsl. To find the holes, it reads these three fields from the start of
+// the material's params, so they must be there. Anything can follow them. Opaque shaders'
+// params can be anything.
+@(private="file")
+check_cutout_params :: proc(params_type: typeid) {
+    check_field :: proc(params_type: typeid, name: string, type: typeid, offset: uintptr) {
+        field := reflect.struct_field_by_name(params_type, name)
+        if field.type != nil && field.type.id == type && field.offset == offset do return
+
+        problem := fmt.tprintf("it has no field named %s", name)
+        if field.type != nil do problem = fmt.tprintf("%s is a %v at byte %d, but must be a %v at byte %d",
+            name, field.type.id, field.offset, type, offset)
+        log.panicf("add_material: %v can't be used with a Cutout shader: %s. " +
+            "Its params must start with base_color: [4]f32, uv_scale: [2]f32, alpha_cutoff: f32, in that order, " +
+            "because shadows and SSAO read them to find the holes", params_type, problem)
+    }
+    check_field(params_type, "base_color",   [4]f32, 0)
+    check_field(params_type, "uv_scale",     [2]f32, 16)
+    check_field(params_type, "alpha_cutoff", f32,    24)
 }
 
 // Loads one compiled stage (vertex or fragment). Not to be confused with Shader,

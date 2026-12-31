@@ -26,16 +26,11 @@ import "vendor:cgltf"
 // direct equivalent). Chosen by eye.
 GLTF_SPECULAR :: [3]f32{0.2, 0.2, 0.2}
 
-// lit draws the opaque materials, and lit_cutout the ones with holes. Both must take
-// Lit_Params and one texture.
-add_model :: proc(r: ^Renderer, path: cstring, lit, lit_cutout: Shader_Handle) -> Model_Handle {
-    for shader in ([]Shader_Handle{lit, lit_cutout}) {
-        s := r.shaders[shader]
-        assert(s.params_size == size_of(Lit_Params) && s.num_textures == 1,
-            "add_model: the shaders must take Lit_Params and one texture")
-    }
-    assert(r.shaders[lit].kind == .Opaque && r.shaders[lit_cutout].kind == .Cutout,
-        "add_model: lit must be Opaque, and lit_cutout Cutout")
+// lit draws the opaque materials, and lit_cutout the ones with holes; only models that have
+// some need it. Both must take Lit_Params and one texture.
+add_model :: proc(r: ^Renderer, path: cstring, lit: Shader_Handle, lit_cutout: Maybe(Shader_Handle) = nil) -> Model_Handle {
+    check_gltf_shader(r, path, "lit", lit, .Opaque)
+    if cutout, ok := lit_cutout.?; ok do check_gltf_shader(r, path, "lit_cutout", cutout, .Cutout)
 
     options: cgltf.options
     data, result := cgltf.parse_file(options, path)
@@ -91,6 +86,19 @@ add_model :: proc(r: ^Renderer, path: cstring, lit, lit_cutout: Shader_Handle) -
 
     append(&r.models, model)
     return Model_Handle(len(r.models) - 1)
+}
+
+// Panics if add_model can't use this shader. parameter is the name of the add_model parameter it was passed as.
+@(private="file")
+check_gltf_shader :: proc(r: ^Renderer, path: cstring, parameter: string, handle: Shader_Handle, kind: Shader_Kind) {
+    shader := r.shaders[handle]
+    if shader.kind != kind {
+        log.panicf("add_model: %s: the shader passed as %s is %v, but must be %v", path, parameter, shader.kind, kind)
+    }
+    if shader.params_size != size_of(Lit_Params) || shader.num_textures != 1 {
+        log.panicf("add_model: %s: the shader passed as %s must take Lit_Params (%d bytes) and 1 texture, but takes %d bytes and %d",
+            path, parameter, size_of(Lit_Params), shader.params_size, shader.num_textures)
+    }
 }
 
 // Unpacks one primitive's attributes into Mesh_Data, bakes the node's world
@@ -162,7 +170,7 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
 // The texture is loaded on first use and remembered in image_textures.
 @(private="file")
 add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf.material,
-    lit, lit_cutout: Shader_Handle, gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
+    lit: Shader_Handle, lit_cutout: Maybe(Shader_Handle), gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
 
     // glTF's default roughness is 1
     params := Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1, uv_scale = 1}
@@ -191,7 +199,10 @@ add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf
 
     shader := lit
     if gltf_material.alpha_mode == .mask {
-        shader = lit_cutout
+        cutout, ok := lit_cutout.?
+        if !ok do log.panicf("add_model: %s has a cutout material (alphaMode MASK), but no shader to draw it with. " +
+            "Pass a Cutout shader as lit_cutout", gltf_path)
+        shader = cutout
         params.alpha_cutoff = gltf_material.alpha_cutoff
     }
     return add_material(r, shader, {texture}, params)

@@ -38,10 +38,14 @@ POINT_LIGHT_VIEW_DIRECTIONS := [NUM_POINT_LIGHT_VIEWS][3]f32{
 // by this many texels on every side.
 POINT_LIGHT_VIEW_MARGIN :: 8
 
+// The pipelines render_depth draws with: Opaque ones only need positions, while Cutout
+// ones also read the material's texture, to find the holes.
+Depth_Pipelines :: [Shader_Kind]^sdl.GPUGraphicsPipeline
+
 Shadow_Maps :: struct {
     sun_texture:  ^sdl.GPUTexture,
     view_texture: ^sdl.GPUTexture, // an array: layer i belongs to shadow view i
-    pipeline:     ^sdl.GPUGraphicsPipeline,
+    pipelines:    Depth_Pipelines,
     sampler:      ^sdl.GPUSampler,
 }
 
@@ -51,18 +55,7 @@ create_shadow_maps :: proc(r: ^Renderer) -> (shadow_maps: Shadow_Maps) {
     shadow_maps.view_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
         SHADOW_VIEW_MAP_SIZE, SHADOW_VIEW_MAP_SIZE, MAX_SHADOW_VIEWS)
 
-    vert_path : cstring = "shaders/shadow_map.vert.spv"
-    frag_path : cstring = "shaders/shadow_map.frag.spv"
-    vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
-    frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main")
-
-    shadow_maps.pipeline = create_pipeline(r, {
-        vertex_stage     = vert_stage,
-        fragment_stage   = frag_stage,
-        attributes       = {.Position},
-        depth_only       = true,
-        depth_bias_slope = SHADOW_BIAS_SLOPE,
-    })
+    shadow_maps.pipelines = create_depth_pipelines(r, SHADOW_BIAS_SLOPE)
 
     shadow_maps.sampler = sdl.CreateGPUSampler(r.device, {
         min_filter     = .LINEAR,
@@ -76,17 +69,48 @@ create_shadow_maps :: proc(r: ^Renderer) -> (shadow_maps: Shadow_Maps) {
     })
     if shadow_maps.sampler == nil do log.panicf("Failed to create sampler! %s", sdl.GetError())
 
-    sdl.ReleaseGPUShader(r.device, vert_stage)
-    sdl.ReleaseGPUShader(r.device, frag_stage)
-
     return
 }
 
 destroy_shadow_maps :: proc(device: ^sdl.GPUDevice, shadow_maps: Shadow_Maps) {
     sdl.ReleaseGPUSampler(device, shadow_maps.sampler)
-    sdl.ReleaseGPUGraphicsPipeline(device, shadow_maps.pipeline)
+    destroy_depth_pipelines(device, shadow_maps.pipelines)
     sdl.ReleaseGPUTexture(device, shadow_maps.view_texture)
     sdl.ReleaseGPUTexture(device, shadow_maps.sun_texture)
+}
+
+// Shadows and SSAO each have their own set, since only shadows need a bias.
+create_depth_pipelines :: proc(r: ^Renderer, bias_slope: f32 = 0) -> (pipelines: Depth_Pipelines) {
+    opaque_vert := load_shader_stage(r.device, "shaders/shadow_map.vert.spv", .VERTEX, "vertex_main", num_uniform_buffers = 2)
+    opaque_frag := load_shader_stage(r.device, "shaders/shadow_map.frag.spv", .FRAGMENT, "fragment_main")
+    cutout_vert := load_shader_stage(r.device, "shaders/shadow_map_cutout.vert.spv", .VERTEX, "vertex_main", num_uniform_buffers = 2)
+    cutout_frag := load_shader_stage(r.device, "shaders/shadow_map_cutout.frag.spv", .FRAGMENT, "fragment_main",
+        num_uniform_buffers = 2, num_samplers = 1)
+    defer sdl.ReleaseGPUShader(r.device, opaque_vert)
+    defer sdl.ReleaseGPUShader(r.device, opaque_frag)
+    defer sdl.ReleaseGPUShader(r.device, cutout_vert)
+    defer sdl.ReleaseGPUShader(r.device, cutout_frag)
+
+    pipelines[.Opaque] = create_pipeline(r, {
+        vertex_stage     = opaque_vert,
+        fragment_stage   = opaque_frag,
+        attributes       = {.Position},
+        depth_only       = true,
+        depth_bias_slope = bias_slope,
+    })
+    pipelines[.Cutout] = create_pipeline(r, {
+        vertex_stage     = cutout_vert,
+        fragment_stage   = cutout_frag,
+        attributes       = {.Position, .UV},
+        double_sided     = true,
+        depth_only       = true,
+        depth_bias_slope = bias_slope,
+    })
+    return
+}
+
+destroy_depth_pipelines :: proc(device: ^sdl.GPUDevice, pipelines: Depth_Pipelines) {
+    for pipeline in pipelines do sdl.ReleaseGPUGraphicsPipeline(device, pipeline)
 }
 
 // Like perspective, but the visible space is a box (width x height, from near to
@@ -156,11 +180,11 @@ render_shadow_maps :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, 
     transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
     if lights.global.sun_casts_shadows {
-        render_depth(command_buffer, r, r.shadow_maps.sun_texture, 0, r.shadow_maps.pipeline,
+        render_depth(command_buffer, r, r.shadow_maps.sun_texture, 0, r.shadow_maps.pipelines,
             lights.global.sun_view_projection, transforms, renderables)
     }
     for i in 0..<lights.num_shadow_views {
-        render_depth(command_buffer, r, r.shadow_maps.view_texture, i, r.shadow_maps.pipeline,
+        render_depth(command_buffer, r, r.shadow_maps.view_texture, i, r.shadow_maps.pipelines,
             lights.shadow_views[i], transforms, renderables)
     }
 }
@@ -168,7 +192,7 @@ render_shadow_maps :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, 
 // Draws the depth of every renderable into one layer of texture, as seen through
 // view_projection. One render pass.
 render_depth :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, texture: ^sdl.GPUTexture, layer: u32,
-    pipeline: ^sdl.GPUGraphicsPipeline, view_projection: matrix[4,4]f32, transforms: ^Sparse_Set(Transform),
+    pipelines: Depth_Pipelines, view_projection: matrix[4,4]f32, transforms: ^Sparse_Set(Transform),
     renderables: ^Sparse_Set(Renderable)) {
 
     depth_target := sdl.GPUDepthStencilTargetInfo{
@@ -190,8 +214,6 @@ render_depth :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, textur
     }
     sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
 
-    sdl.BindGPUGraphicsPipeline(render_pass, pipeline)
-
     for renderable, i in renderables.components {
         entity    := renderables.entities[i]
         transform := get_component(transforms, entity)
@@ -202,7 +224,20 @@ render_depth :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, textur
         }
         sdl.PushGPUVertexUniformData(command_buffer, 1, &object, size_of(object))
 
-        draw_mesh(render_pass, r.meshes[renderable.mesh], {.Position})
+        mat    := r.materials[renderable.material]
+        shader := r.shaders[mat.shader]
+        sdl.BindGPUGraphicsPipeline(render_pass, pipelines[shader.kind])
+
+        switch shader.kind {
+        case .Opaque:
+            draw_mesh(render_pass, r.meshes[renderable.mesh], {.Position})
+        case .Cutout:
+            // Its first texture and its params, to find the holes (see check_cutout_params)
+            binding := sdl.GPUTextureSamplerBinding{texture = r.textures[mat.textures[0]], sampler = r.default_sampler}
+            sdl.BindGPUFragmentSamplers(render_pass, 0, &binding, 1)
+            sdl.PushGPUFragmentUniformData(command_buffer, 1, &mat.params, shader.params_size)
+            draw_mesh(render_pass, r.meshes[renderable.mesh], {.Position, .UV})
+        }
     }
 
     sdl.EndGPURenderPass(render_pass)

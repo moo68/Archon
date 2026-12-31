@@ -15,9 +15,9 @@ SSAO_BIAS :: 0.025
 
 // Lifetime: the whole program. SSAO's textures are in Render_Targets.
 SSAO_Pipelines :: struct {
-    depth_pipeline: ^sdl.GPUGraphicsPipeline, // draws the scene's depth, as seen by the camera
-    ssao_pipeline:  ^sdl.GPUGraphicsPipeline, // turns that depth into ssao_texture
-    blur_pipeline:  ^sdl.GPUGraphicsPipeline, // removes the grain from that
+    depth_pipelines: Depth_Pipelines,         // draw the scene's depth, as seen by the camera
+    ssao_pipeline:   ^sdl.GPUGraphicsPipeline, // turns that depth into ssao_texture
+    blur_pipeline:   ^sdl.GPUGraphicsPipeline, // removes the grain from that
 }
 
 // Mirrors cbuffer Scene_Depth_Uniforms in assets/shaders/include/scene_depth.hlsl. Change both together.
@@ -35,20 +35,7 @@ SSAO_Uniforms :: struct {
 }
 
 create_ssao_pipelines :: proc(r: ^Renderer) -> (ssao: SSAO_Pipelines) {
-    vert_path : cstring = "shaders/shadow_map.vert.spv"
-    frag_path : cstring = "shaders/shadow_map.frag.spv"
-    vert_stage := load_shader_stage(r.device, vert_path, .VERTEX, "vertex_main", num_uniform_buffers = 2)
-    frag_stage := load_shader_stage(r.device, frag_path, .FRAGMENT, "fragment_main")
-
-    ssao.depth_pipeline = create_pipeline(r, {
-        vertex_stage   = vert_stage,
-        fragment_stage = frag_stage,
-        attributes     = {.Position},
-        depth_only     = true,
-    })
-
-    sdl.ReleaseGPUShader(r.device, vert_stage)
-    sdl.ReleaseGPUShader(r.device, frag_stage)
+    ssao.depth_pipelines = create_depth_pipelines(r)
 
     ssao.ssao_pipeline = create_fullscreen_pipeline(r, "shaders/ssao.frag.spv", SSAO_FORMAT,
         num_textures = 1, num_uniform_buffers = 2)
@@ -62,7 +49,7 @@ create_ssao_pipelines :: proc(r: ^Renderer) -> (ssao: SSAO_Pipelines) {
 destroy_ssao_pipelines :: proc(device: ^sdl.GPUDevice, ssao: SSAO_Pipelines) {
     sdl.ReleaseGPUGraphicsPipeline(device, ssao.blur_pipeline)
     sdl.ReleaseGPUGraphicsPipeline(device, ssao.ssao_pipeline)
-    sdl.ReleaseGPUGraphicsPipeline(device, ssao.depth_pipeline)
+    destroy_depth_pipelines(device, ssao.depth_pipelines)
 }
 
 // Fills ssao_blurred_texture with how much ambient light reaches each pixel: 1 is all of

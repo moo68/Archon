@@ -5,13 +5,14 @@
 #include "common.hlsl"
 #include "lighting.hlsl"
 
-// Mirrors Lit_Params in assets.odin
+// Mirrors Lit_Params in assets.odin. Change both together. The first three must stay
+// first, in this order: shadow_map_cutout.hlsl reads them too.
 cbuffer Material_Params : register(b1, space3) {
     float4 base_color;
-    float3 specular;
-    float  roughness;
     float2 uv_scale;
     float  alpha_cutoff; // only used with CUTOUT
+    float  roughness;
+    float3 specular;
     float  _padding;
 };
 
@@ -48,7 +49,7 @@ float4 fragment_main(VertexOutput input, bool is_front_face : SV_IsFrontFace) : 
 
 #ifdef CUTOUT
     // Skips this pixel if the number is negative: no color, and no depth either
-    clip(color.a - alpha_cutoff);
+    clip(color.a - alpha_cutoff); // must match shadow_map_cutout.hlsl
 
     // The normal points out of the front. Seen from behind, the surface faces the other way.
     if (!is_front_face) normal = -normal;

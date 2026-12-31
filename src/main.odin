@@ -53,8 +53,8 @@ main :: proc() {
     checkerboard_lit := add_material(&renderer, lit, {checkerboard_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
 
     // glTF models bring their own meshes and lit materials
-    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit, lit_cutout)
-    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", lit, lit_cutout)
+    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit)
+    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", lit)
 
     // THE SCENE. Each block below is a complete one: its light, entities and camera.
     // Exactly one must be active. To switch, comment one out and uncomment the other,
