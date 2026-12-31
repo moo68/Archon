@@ -32,6 +32,7 @@ Pipeline_Desc :: struct {
     no_depth:                bool, // doesn't test or write depth (full-screen passes)
     depth_read_only:         bool, // tests depth, but doesn't write it (the sky)
     additive:                bool, // adds its color to what's in the target, instead of replacing it
+    alpha_to_coverage:       bool, // the shader's alpha is how much of each pixel it covers: 0.5 fills half of its samples
     depth_bias_slope: f32,
 }
 
@@ -440,7 +441,7 @@ create_pipeline :: proc(r: ^Renderer, desc: Pipeline_Desc) -> (^sdl.GPUGraphicsP
             enable_depth_bias = desc.depth_bias_slope != 0,
             depth_bias_slope_factor = desc.depth_bias_slope,
         },
-        multisample_state = {sample_count = desc.sample_count},
+        multisample_state = {sample_count = desc.sample_count, enable_alpha_to_coverage = desc.alpha_to_coverage},
         depth_stencil_state = {
             enable_depth_test  = !desc.no_depth,
             enable_depth_write = !desc.no_depth && !desc.depth_read_only,

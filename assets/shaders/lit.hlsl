@@ -48,8 +48,9 @@ float4 fragment_main(VertexOutput input, bool is_front_face : SV_IsFrontFace) : 
     float3 normal = normalize(input.normal); // interpolation shortens it
 
 #ifdef CUTOUT
-    // Skips this pixel if the number is negative: no color, and no depth either
-    clip(color.a - alpha_cutoff); // must match shadow_map_cutout.hlsl
+    // An alpha of 0 skips the pixel: no color, and no depth either. Must use the same cutoff
+    // as shadow_map_cutout.hlsl.
+    color.a = cutout_coverage(color.a, alpha_cutoff);
 
     // The normal points out of the front. Seen from behind, the surface faces the other way.
     if (!is_front_face) normal = -normal;

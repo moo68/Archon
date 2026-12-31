@@ -49,3 +49,12 @@ cbuffer Object_Uniforms : register(b1, space1) {
     float4x4 model;
     float4x4 normal_matrix; // for normals; only the upper 3x3 is meaningful
 };
+
+// For Cutout shaders: how much of this pixel the surface covers, from 0 to 1. Return it as
+// the color's alpha, and the GPU fills that share of the pixel's samples (alpha to
+// coverage), so edges come out smooth. fwidth is how much alpha changes from one pixel to
+// the next. Dividing by it makes the edge about one pixel wide at any distance, centered
+// where alpha crosses the cutoff.
+float cutout_coverage(float alpha, float alpha_cutoff) {
+    return saturate((alpha - alpha_cutoff) / max(fwidth(alpha), 0.0001) + 0.5);
+}

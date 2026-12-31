@@ -149,21 +149,23 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
 
     shader := Shader{kind = kind, attributes = attributes, num_textures = num_textures, params_size = params_size}
     shader.fill_pipeline = create_pipeline(r, {
-        vertex_stage   = vert_stage,
-        fragment_stage = frag_stage,
-        attributes     = attributes,
-        color_format   = HDR_FORMAT,
-        sample_count   = SCENE_SAMPLE_COUNT,
-        double_sided   = kind == .Cutout,
+        vertex_stage      = vert_stage,
+        fragment_stage    = frag_stage,
+        attributes        = attributes,
+        color_format      = HDR_FORMAT,
+        sample_count      = SCENE_SAMPLE_COUNT,
+        double_sided      = kind == .Cutout,
+        alpha_to_coverage = kind == .Cutout,
     })
     shader.wireframe_pipeline = create_pipeline(r, {
-        vertex_stage   = vert_stage,
-        fragment_stage = frag_stage,
-        attributes     = attributes,
-        color_format   = HDR_FORMAT,
-        sample_count   = SCENE_SAMPLE_COUNT,
-        double_sided   = kind == .Cutout,
-        wireframe      = true,
+        vertex_stage      = vert_stage,
+        fragment_stage    = frag_stage,
+        attributes        = attributes,
+        color_format      = HDR_FORMAT,
+        sample_count      = SCENE_SAMPLE_COUNT,
+        double_sided      = kind == .Cutout,
+        alpha_to_coverage = kind == .Cutout,
+        wireframe         = true,
     })
 
     // The pipelines have their own compiled copies, so we no longer need these
