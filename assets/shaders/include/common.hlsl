@@ -31,6 +31,7 @@
 //   [[vk::location(1)]] float3 normal   : TEXCOORD1;
 //   [[vk::location(2)]] float2 uv       : TEXCOORD2;
 //   [[vk::location(3)]] float4 color    : TEXCOORD3;
+//   [[vk::location(4)]] float4 tangent  : TEXCOORD4; (what it holds: see Mesh_Data in assets.odin)
 
 // Mirrors Frame_Uniforms in renderer.odin. Change both together.
 struct Frame_Uniforms {

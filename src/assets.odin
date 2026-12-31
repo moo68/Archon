@@ -23,6 +23,7 @@ Vertex_Attribute :: enum u32 {
     Normal   = 1, // float3
     UV       = 2, // float2
     Color    = 3, // float4
+    Tangent  = 4, // float4: see Mesh_Data
 }
 Vertex_Attributes :: bit_set[Vertex_Attribute]
 
@@ -31,12 +32,14 @@ Vertex_Attributes :: bit_set[Vertex_Attribute]
     .Normal   = .FLOAT3,
     .UV       = .FLOAT2,
     .Color    = .FLOAT4,
+    .Tangent  = .FLOAT4,
 }
 @(rodata) VERTEX_ATTRIBUTE_SIZE := [Vertex_Attribute]u32{
     .Position = size_of([3]f32),
     .Normal   = size_of([3]f32),
     .UV       = size_of([2]f32),
     .Color    = size_of([4]f32),
+    .Tangent  = size_of([4]f32),
 }
 
 // CPU-side mesh input for create_mesh / add_mesh. Leave a slice empty if the
@@ -46,6 +49,10 @@ Mesh_Data :: struct {
     normals:   [][3]f32,
     uvs:       [][2]f32,
     colors:    [][4]f32,
+    // For normal maps. xyz is the direction in which the texture's u grows along the surface.
+    // The direction for the map's third axis is cross(normal, tangent) * w, so w is 1, or -1
+    // where the texture is mirrored. All zeros = no tangent: the normal map isn't used.
+    tangents:  [][4]f32,
     indices:   []u32,
 }
 
@@ -268,9 +275,10 @@ add_cube_mesh :: proc(r: ^Renderer) -> Mesh_Handle {
     // UV (0,0) is the TOP-left of the image, so the bottom of the face gets v = 1.
     face_uvs := [4][2]f32{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
 
-    normals: [24][3]f32
-    colors:  [24][4]f32
-    uvs:     [24][2]f32
+    normals:  [24][3]f32
+    colors:   [24][4]f32
+    uvs:      [24][2]f32
+    tangents: [24][4]f32 // all zeros: no normal maps on this cube
     for i in 0..<24 {
         normals[i] = face_normals[i / 4]
         colors[i]  = face_colors[i / 4]
@@ -295,6 +303,7 @@ add_cube_mesh :: proc(r: ^Renderer) -> Mesh_Handle {
         normals   = normals[:],
         colors    = colors[:],
         uvs       = uvs[:],
+        tangents  = tangents[:],
         indices   = indices[:],
     })
 }
@@ -306,6 +315,7 @@ mesh_data_stream :: proc(data: Mesh_Data, attribute: Vertex_Attribute) -> []byte
     case .Normal:   return slice.to_bytes(data.normals)
     case .UV:       return slice.to_bytes(data.uvs)
     case .Color:    return slice.to_bytes(data.colors)
+    case .Tangent:  return slice.to_bytes(data.tangents)
     }
     return nil
 }

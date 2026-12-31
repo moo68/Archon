@@ -113,6 +113,7 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
         delete(data.normals)
         delete(data.uvs)
         delete(data.colors)
+        delete(data.tangents)
         delete(data.indices)
     }
 
@@ -134,7 +135,9 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
                 data.colors = make([][4]f32, len(rgb))
                 for c, i in rgb do data.colors[i] = {c.r, c.g, c.b, 1}
             }
-        // Everything else (tangents, TEXCOORD_1, joints, ...) is ignored for now
+        case attribute.type == .tangent:
+            data.tangents = unpack_floats(accessor, 4)
+        // Everything else (TEXCOORD_1, joints, ...) is ignored for now
         }
     }
     if len(data.positions) == 0 do return 0, false
@@ -147,6 +150,9 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
     // The shader reads UVs, so a mesh without them gets all zeros
     // (which samples one texel; untextured materials use the white texture anyway).
     if len(data.uvs) == 0 do data.uvs = make([][2]f32, len(data.positions))
+
+    // The same for tangents, where zeros mean the normal map isn't used. We don't generate them
+    if len(data.tangents) == 0 do data.tangents = make([][4]f32, len(data.positions))
 
     // Indices: unpacked as u32, or 0..n-1 for a non-indexed primitive
     if primitive.indices != nil {
@@ -162,6 +168,15 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
     normal_matrix := linalg.inverse_transpose((matrix[3,3]f32)(world))
     for &p in data.positions do p = (world * [4]f32{p.x, p.y, p.z, 1}).xyz
     for &n in data.normals do n = linalg.normalize(normal_matrix * n)
+
+    // Tangents lie along the surface, so they turn with it, like positions. If the transform
+    // mirrors the mesh (a negative determinant), the texture is mirrored too.
+    tangent_matrix := (matrix[3,3]f32)(world)
+    mirrored: f32 = -1 if linalg.determinant(tangent_matrix) < 0 else 1
+    for &t in data.tangents {
+        t.xyz = linalg.normalize0(tangent_matrix * t.xyz) // normalize0 leaves zeros alone
+        t.w *= mirrored
+    }
 
     return add_mesh(r, data), true
 }
