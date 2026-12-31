@@ -8,7 +8,7 @@ package main
 // model shares the model's one Transform. Real parent/child transforms
 // replace this later.
 //
-// Materials: only baseColorFactor, baseColorTexture, roughnessFactor and alpha
+// Materials: only baseColorFactor, baseColorTexture, normalTexture, roughnessFactor and alpha
 // cutout (alphaMode MASK) are imported, drawn with lit or lit_cutout. Metallic is
 // ignored, and every material gets GLTF_SPECULAR. Image files are
 // loaded relative to the .gltf; images embedded in buffers or data URIs aren't
@@ -27,7 +27,7 @@ import "vendor:cgltf"
 GLTF_SPECULAR :: [3]f32{0.2, 0.2, 0.2}
 
 // lit draws the opaque materials, and lit_cutout the ones with holes; only models that have
-// some need it. Both must take Lit_Params and one texture.
+// some need it. Both must take Lit_Params and two textures: base color, then normal map.
 add_model :: proc(r: ^Renderer, path: cstring, lit: Shader_Handle, lit_cutout: Maybe(Shader_Handle) = nil) -> Model_Handle {
     check_gltf_shader(r, path, "lit", lit, .Opaque)
     if cutout, ok := lit_cutout.?; ok do check_gltf_shader(r, path, "lit_cutout", cutout, .Cutout)
@@ -53,7 +53,7 @@ add_model :: proc(r: ^Renderer, path: cstring, lit: Shader_Handle, lit_cutout: M
     for &gltf_material, i in data.materials {
         materials[i] = add_gltf_material(r, data, &gltf_material, lit, lit_cutout, path, image_textures)
     }
-    default_material := add_material(r, lit, {r.white_texture},
+    default_material := add_material(r, lit, {r.white_texture, r.flat_normal_texture},
         Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1, uv_scale = 1})
 
     model: Model
@@ -95,8 +95,8 @@ check_gltf_shader :: proc(r: ^Renderer, path: cstring, parameter: string, handle
     if shader.kind != kind {
         log.panicf("add_model: %s: the shader passed as %s is %v, but must be %v", path, parameter, shader.kind, kind)
     }
-    if shader.params_size != size_of(Lit_Params) || shader.num_textures != 1 {
-        log.panicf("add_model: %s: the shader passed as %s must take Lit_Params (%d bytes) and 1 texture, but takes %d bytes and %d",
+    if shader.params_size != size_of(Lit_Params) || shader.num_textures != 2 {
+        log.panicf("add_model: %s: the shader passed as %s must take Lit_Params (%d bytes) and 2 textures (base color and normal map), but takes %d bytes and %d",
             path, parameter, size_of(Lit_Params), shader.params_size, shader.num_textures)
     }
 }
@@ -181,15 +181,15 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
     return add_mesh(r, data), true
 }
 
-// Creates a Material from a glTF material's base color factor and texture.
-// The texture is loaded on first use and remembered in image_textures.
+// Creates a Material from a glTF material: its base color, roughness, normal map and cutoff.
 @(private="file")
 add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf.material,
     lit: Shader_Handle, lit_cutout: Maybe(Shader_Handle), gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
 
     // glTF's default roughness is 1
     params := Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1, uv_scale = 1}
-    texture := r.white_texture
+    base_texture := r.white_texture
+    normal_map   := r.flat_normal_texture
 
     if gltf_material.has_pbr_metallic_roughness {
         pbr := gltf_material.pbr_metallic_roughness
@@ -197,19 +197,12 @@ add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf
         params.roughness  = pbr.roughness_factor
 
         if pbr.base_color_texture.texture != nil {
-            if pbr.base_color_texture.texcoord != 0 {
-                log.warnf("%s: base color texture uses TEXCOORD_%d; only TEXCOORD_0 is loaded",
-                    gltf_path, pbr.base_color_texture.texcoord)
-            }
-            image := pbr.base_color_texture.texture.image_
-            index := cgltf.image_index(data, image)
-            if loaded, ok := image_textures[index].?; ok {
-                texture = loaded
-            } else {
-                texture = add_gltf_image_texture(r, image, gltf_path)
-                image_textures[index] = texture
-            }
+            base_texture = add_gltf_texture(r, data, pbr.base_color_texture, gltf_path, image_textures, srgb = true)
         }
+    }
+    if gltf_material.normal_texture.texture != nil {
+        // Not sRGB: it holds directions, not colors
+        normal_map = add_gltf_texture(r, data, gltf_material.normal_texture, gltf_path, image_textures, srgb = false)
     }
 
     shader := lit
@@ -220,13 +213,29 @@ add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf
         shader = cutout
         params.alpha_cutoff = gltf_material.alpha_cutoff
     }
-    return add_material(r, shader, {texture}, params)
+    return add_material(r, shader, {base_texture, normal_map}, params)
+}
+
+// Loads a material's texture on first use, and remembers it in image_textures.
+@(private="file")
+add_gltf_texture :: proc(r: ^Renderer, data: ^cgltf.data, view: cgltf.texture_view, gltf_path: cstring,
+    image_textures: []Maybe(Texture_Handle), srgb: bool) -> Texture_Handle {
+
+    if view.texcoord != 0 {
+        log.warnf("%s: a texture uses TEXCOORD_%d; only TEXCOORD_0 is loaded", gltf_path, view.texcoord)
+    }
+    image := view.texture.image_
+    index := cgltf.image_index(data, image)
+    if loaded, ok := image_textures[index].?; ok do return loaded
+
+    texture := add_gltf_image_texture(r, image, gltf_path, srgb)
+    image_textures[index] = texture
+    return texture
 }
 
 // Loads an image file referred to by a .gltf, relative to the .gltf's folder.
-// Base color is color data, so it's loaded as sRGB.
 @(private="file")
-add_gltf_image_texture :: proc(r: ^Renderer, image: ^cgltf.image, gltf_path: cstring) -> Texture_Handle {
+add_gltf_image_texture :: proc(r: ^Renderer, image: ^cgltf.image, gltf_path: cstring, srgb: bool) -> Texture_Handle {
     if image.uri == nil || image.buffer_view != nil {
         log.panicf("%s: images stored in buffers aren't supported (only image files)", gltf_path)
     }
@@ -240,7 +249,7 @@ add_gltf_image_texture :: proc(r: ^Renderer, image: ^cgltf.image, gltf_path: cst
 
     folder := filepath.dir(string(gltf_path)) // a substring, no allocation
     image_path := fmt.ctprintf("%s/%s", folder, image.uri)
-    return add_texture(r, image_path, srgb = true)
+    return add_texture(r, image_path, srgb)
 }
 
 // Unpacks a float accessor (converting normalized integers) into a new slice

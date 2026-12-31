@@ -59,3 +59,17 @@ cbuffer Object_Uniforms : register(b1, space1) {
 float cutout_coverage(float alpha, float alpha_cutoff) {
     return saturate((alpha - alpha_cutoff) / max(fwidth(alpha), 0.0001) + 0.5);
 }
+
+// Tilts a surface's normal by its normal map. normal must be normalized; map_color is what
+// the normal map holds at this pixel, straight from the texture. All in world space, except
+// the map's own direction, which is relative to the surface: x goes along the tangent (the
+// texture's right), y along the bitangent (its up), and z along the normal.
+float3 mapped_normal(float3 normal, float4 tangent, float3 map_color) {
+    // No tangent, no normal map. Not a test for exactly 0, so normalize is always safe
+    if (dot(tangent.xyz, tangent.xyz) < 1e-10) return normal;
+
+    float3 direction = map_color * 2.0 - 1.0; // colors go from 0 to 1, directions from -1 to 1
+    float3 unit_tangent = normalize(tangent.xyz); // interpolation shortens it
+    float3 bitangent    = cross(normal, unit_tangent) * tangent.w;
+    return normalize(direction.x * unit_tangent + direction.y * bitangent + direction.z * normal);
+}

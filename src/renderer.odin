@@ -85,6 +85,7 @@ Renderer :: struct {
     // Built on the core
     default_sampler: ^sdl.GPUSampler,  // used for every texture
     white_texture:   Texture_Handle,   // 1x1 white, for materials without a texture (e.g. glTF base color only)
+    flat_normal_texture: Texture_Handle, // 1x1 normal map without any bumps, for materials without one
     show_wireframe:  bool,             // global debug toggle (F1)
     vsync:           bool,             // read-only: change it with set_vsync
     bloom_strength:  f32,              // how much of the light spreads out as a glow, 0 to 1. 0 skips the work
@@ -179,6 +180,11 @@ init_renderer :: proc(window_name: cstring, debug_mode: bool) -> (r: Renderer) {
     white_pixel := [4]u8{255, 255, 255, 255}
     append(&r.textures, create_texture(r.device, &white_pixel[0], 1, 1))
     r.white_texture = Texture_Handle(len(r.textures) - 1)
+
+    // Straight out of the surface: (0, 0, 1), stored as a color. Not sRGB, since it's a direction
+    flat_normal_pixel := [4]u8{128, 128, 255, 255}
+    append(&r.textures, create_texture(r.device, &flat_normal_pixel[0], 1, 1, srgb = false))
+    r.flat_normal_texture = Texture_Handle(len(r.textures) - 1)
 
     return
 }

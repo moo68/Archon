@@ -29,10 +29,10 @@ main :: proc() {
 
     // Engine shaders (permanent). lit and lit_cutout draw glTF models (see add_model);
     // unlit draws things in their exact color.
-    lit := add_shader(&renderer, "lit", {.Position, .Normal, .UV},
-        num_textures = 1, params_size = size_of(Lit_Params))
-    lit_cutout := add_shader(&renderer, "lit_cutout", {.Position, .Normal, .UV},
-        num_textures = 1, params_size = size_of(Lit_Params), kind = .Cutout)
+    lit := add_shader(&renderer, "lit", {.Position, .Normal, .UV, .Tangent},
+        num_textures = 2, params_size = size_of(Lit_Params))
+    lit_cutout := add_shader(&renderer, "lit_cutout", {.Position, .Normal, .UV, .Tangent},
+        num_textures = 2, params_size = size_of(Lit_Params), kind = .Cutout)
     unlit := add_shader(&renderer, "unlit", {.Position, .UV},
         num_textures = 1, params_size = size_of(Unlit_Params))
 
@@ -44,13 +44,13 @@ main :: proc() {
     missing_texture := add_texture(&renderer, "../assets/textures/missing.png")
     checkerboard_texture := add_texture(&renderer, "../assets/textures/checkerboard.png") // 14 x 14 squares
 
-    white_lit   := add_material(&renderer, lit, {renderer.white_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
-    face_lit    := add_material(&renderer, lit, {face_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
-    missing_lit := add_material(&renderer, lit, {missing_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
+    white_lit   := add_material(&renderer, lit, {renderer.white_texture, renderer.flat_normal_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
+    face_lit    := add_material(&renderer, lit, {face_texture, renderer.flat_normal_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
+    missing_lit := add_material(&renderer, lit, {missing_texture, renderer.flat_normal_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
     white_unlit := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = 1})
     lamp_unlit  := add_material(&renderer, unlit, {renderer.white_texture}, Unlit_Params{base_color = {5, 5, 5, 1}}) // far above 1, so it glows
     face_unlit  := add_material(&renderer, unlit, {face_texture}, Unlit_Params{base_color = 1})
-    checkerboard_lit := add_material(&renderer, lit, {checkerboard_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
+    checkerboard_lit := add_material(&renderer, lit, {checkerboard_texture, renderer.flat_normal_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
 
     // glTF models bring their own meshes and lit materials
     duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit)

@@ -47,12 +47,13 @@ SamplerComparisonState shadow_view_sampler : register(s1, space2);
 Texture2D<float> ssao_texture : register(t2, space2);
 
 struct Surface {
-    float3 position;   // world space
-    float3 normal;     // world space, normalized
-    int2   pixel;      // where it is on the screen: SV_Position.xy
-    float3 base_color; // diffuse, and also ambient
-    float3 specular;   // highlight color
-    float  roughness;  // highlight size: 0 = small and sharp, 1 = broad
+    float3 position;         // world space
+    float3 normal;           // world space, normalized. Can come from a normal map
+    float3 geometric_normal; // the same without the normal map: shadows need the surface's real shape
+    int2   pixel;            // where it is on the screen: SV_Position.xy
+    float3 base_color;       // diffuse, and also ambient
+    float3 specular;         // highlight color
+    float  roughness;        // highlight size: 0 = small and sharp, 1 = broad
 };
 
 // One light's diffuse + specular. to_light and to_camera are normalized;
@@ -175,7 +176,7 @@ float3 shade_surface(Surface surface) {
 
     // Without a sun, the zero direction makes shade_light return 0
     float3 sunlight = sun_color;
-    if (sun_casts_shadows) sunlight *= sun_visibility(surface.position, surface.normal);
+    if (sun_casts_shadows) sunlight *= sun_visibility(surface.position, surface.geometric_normal);
     color += shade_light(surface, to_camera, -sun_direction, sunlight);
 
     for (uint i = 0; i < num_lights; i++) {
@@ -186,7 +187,7 @@ float3 shade_surface(Surface surface) {
         if (lights[i].first_shadow_view >= 0) {
             uint view = lights[i].first_shadow_view;
             if (lights[i].cone_scale == 0.0) view += point_light_side(-to_light); // a point light
-            arriving *= shadow_view_visibility(view, surface.position, surface.normal);
+            arriving *= shadow_view_visibility(view, surface.position, surface.geometric_normal);
         }
         color += shade_light(surface, to_camera, to_light, arriving);
     }
