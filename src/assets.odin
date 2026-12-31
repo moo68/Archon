@@ -68,9 +68,16 @@ Mesh :: struct {
     num_indices:    u32,
 }
 
+// How a shader's surfaces cover what's behind them.
+Shader_Kind :: enum {
+    Opaque, // completely
+    Cutout, // each pixel is either there or not, by the texture's alpha. Visible from both sides
+}
+
 // A pair of pipelines (fill + wireframe) plus what the shader expects from a material.
 Shader :: struct {
     fill_pipeline, wireframe_pipeline: ^sdl.GPUGraphicsPipeline,
+    kind:         Shader_Kind,
     attributes:   Vertex_Attributes, // vertex attributes the shader reads; a mesh must have all of them
     num_textures: u32,               // textures a material must supply
     params_size:  u32,               // byte size of its Material_Params cbuffer (0 = none)
@@ -99,14 +106,15 @@ Unlit_Params :: struct {
     base_color: [4]f32,
 }
 
-// Params for lit.hlsl, the engine shader glTF models are drawn with.
-// Mirrors its Material_Params cbuffer.
+// Params for lit.hlsl and lit_cutout.hlsl, the engine shaders glTF models are drawn with.
+// Mirrors their Material_Params cbuffer.
 Lit_Params :: struct {
-    base_color: [4]f32, // diffuse, and also ambient
-    specular:   [3]f32, // highlight color
-    roughness:  f32,    // highlight size: 0 = small and sharp, 1 = broad
-    uv_scale:   [2]f32, // how many times the texture repeats; 1 = once. Don't leave it 0: that shows a single point of it
-    _padding:   [2]f32,
+    base_color:   [4]f32, // diffuse, and also ambient
+    specular:     [3]f32, // highlight color
+    roughness:    f32,    // highlight size: 0 = small and sharp, 1 = broad
+    uv_scale:     [2]f32, // how many times the texture repeats; 1 = once. Don't leave it 0: that shows a single point of it
+    alpha_cutoff: f32,    // lit_cutout skips pixels whose alpha is below this; lit ignores it
+    _padding:     f32,
 }
 
 // A model is a list of parts, one per mesh primitive (e.g. from a glTF file).
@@ -126,7 +134,7 @@ Model :: struct {
 // and the same number of textures and storage buffers.
 // attributes must match the [[vk::location(N)]] inputs the vertex stage declares.
 add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, num_textures: u32,
-    params_size: u32, double_sided := false) -> Shader_Handle {
+    params_size: u32, kind := Shader_Kind.Opaque) -> Shader_Handle {
 
     assert(num_textures <= MAX_MATERIAL_TEXTURES && params_size <= MAX_MATERIAL_PARAMS)
 
@@ -137,14 +145,14 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
         num_samplers = NUM_FRAME_TEXTURES + MAX_MATERIAL_TEXTURES,
         num_storage_buffers = NUM_FRAME_STORAGE_BUFFERS)
 
-    shader := Shader{attributes = attributes, num_textures = num_textures, params_size = params_size}
+    shader := Shader{kind = kind, attributes = attributes, num_textures = num_textures, params_size = params_size}
     shader.fill_pipeline = create_pipeline(r, {
         vertex_stage   = vert_stage,
         fragment_stage = frag_stage,
         attributes     = attributes,
         color_format   = HDR_FORMAT,
         sample_count   = SCENE_SAMPLE_COUNT,
-        double_sided   = double_sided,
+        double_sided   = kind == .Cutout,
     })
     shader.wireframe_pipeline = create_pipeline(r, {
         vertex_stage   = vert_stage,
@@ -152,7 +160,7 @@ add_shader :: proc(r: ^Renderer, name: string, attributes: Vertex_Attributes, nu
         attributes     = attributes,
         color_format   = HDR_FORMAT,
         sample_count   = SCENE_SAMPLE_COUNT,
-        double_sided   = double_sided,
+        double_sided   = kind == .Cutout,
         wireframe      = true,
     })
 

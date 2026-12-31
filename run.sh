@@ -28,7 +28,7 @@ mkdir -p "$SHADER_OUT_DIR"
 
 # Shaders: HLSL -> SPIR-V. Shared code lives in assets/shaders/include/ and is
 # only #included, never compiled on its own. Each .hlsl file directly in
-# assets/shaders/ can define any of these entry points:
+# assets/shaders/ can define any of these entry points, itself or through an #include:
 #   vertex_main   -> build/shaders/<name>.vert.spv
 #   fragment_main -> build/shaders/<name>.frag.spv
 #   compute_main  -> build/shaders/<name>.comp.spv
@@ -43,9 +43,10 @@ compile_stage() { # <file> <entry point> <stage>
 shopt -s nullglob
 for shader in "$SHADER_SRC_DIR"/*.hlsl; do
     found=0
+    source="$(glslc -E -x hlsl -I "$SHADER_SRC_DIR/include" -fshader-stage=vertex "$shader")" # includes filled in; the stage doesn't matter
     for pair in vertex_main:vert fragment_main:frag compute_main:comp; do
         entry="${pair%%:*}"
-        if grep -qE "\\b$entry\\s*\\(" "$shader"; then
+        if grep -qE "\\b$entry\\s*\\(" <<< "$source"; then
             compile_stage "$shader" "$entry" "${pair##*:}"
             found=1
         fi

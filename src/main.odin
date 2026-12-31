@@ -27,10 +27,12 @@ main :: proc() {
     registry: Registry
     defer destroy_registry(&registry)
 
-    // Engine shaders (permanent). lit draws glTF models (see add_model); unlit
-    // draws things in their exact color.
+    // Engine shaders (permanent). lit and lit_cutout draw glTF models (see add_model);
+    // unlit draws things in their exact color.
     lit := add_shader(&renderer, "lit", {.Position, .Normal, .UV},
         num_textures = 1, params_size = size_of(Lit_Params))
+    lit_cutout := add_shader(&renderer, "lit_cutout", {.Position, .Normal, .UV},
+        num_textures = 1, params_size = size_of(Lit_Params), kind = .Cutout)
     unlit := add_shader(&renderer, "unlit", {.Position, .UV},
         num_textures = 1, params_size = size_of(Unlit_Params))
 
@@ -51,8 +53,8 @@ main :: proc() {
     checkerboard_lit := add_material(&renderer, lit, {checkerboard_texture}, Lit_Params{base_color = 1, specular = 0.2, roughness = 0.5, uv_scale = 1})
 
     // glTF models bring their own meshes and lit materials
-    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit)
-    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", lit)
+    duck_model := add_model(&renderer, "../assets/models/duck/Duck.gltf", lit, lit_cutout)
+    gltf_cube  := add_model(&renderer, "../assets/models/cube/Cube.gltf", lit, lit_cutout)
 
     // THE SCENE. Each block below is a complete one: its light, entities and camera.
     // Exactly one must be active. To switch, comment one out and uncomment the other,
@@ -93,7 +95,7 @@ main :: proc() {
         .NEGATIVEZ = "../assets/textures/skybox/back.png",
     })
 
-    sponza_model := add_model(&renderer, "../assets/models/sponza/Sponza.gltf", lit)
+    sponza_model := add_model(&renderer, "../assets/models/sponza/Sponza.gltf", lit, lit_cutout)
     add_model_entities(&registry, &renderer, sponza_model, make_transform(position = {0, 0, 0}))
 
     camera := create_camera({8, 1.7, 0}, fov = 60 * math.RAD_PER_DEG)

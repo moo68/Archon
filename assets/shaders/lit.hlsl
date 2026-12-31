@@ -1,6 +1,7 @@
 // Engine shader: base color times texture, with Blinn-Phong lighting. glTF
 // models use it (add_model fills Lit_Params from each material, and binds its
-// baseColorTexture, or the white texture if it has none).
+// baseColorTexture, or the white texture if it has none). lit_cutout.hlsl is this same
+// file, compiled with CUTOUT defined.
 #include "common.hlsl"
 #include "lighting.hlsl"
 
@@ -10,7 +11,8 @@ cbuffer Material_Params : register(b1, space3) {
     float3 specular;
     float  roughness;
     float2 uv_scale;
-    float2 _padding;
+    float  alpha_cutoff; // only used with CUTOUT
+    float  _padding;
 };
 
 Texture2D    base_texture : register(t3, space2);
@@ -40,12 +42,21 @@ VertexOutput vertex_main(VertexInput input) {
     return output;
 }
 
-float4 fragment_main(VertexOutput input) : SV_Target0 {
-    float4 color = base_texture.Sample(base_sampler, input.uv * uv_scale) * base_color;
+float4 fragment_main(VertexOutput input, bool is_front_face : SV_IsFrontFace) : SV_Target0 {
+    float4 color  = base_texture.Sample(base_sampler, input.uv * uv_scale) * base_color;
+    float3 normal = normalize(input.normal); // interpolation shortens it
+
+#ifdef CUTOUT
+    // Skips this pixel if the number is negative: no color, and no depth either
+    clip(color.a - alpha_cutoff);
+
+    // The normal points out of the front. Seen from behind, the surface faces the other way.
+    if (!is_front_face) normal = -normal;
+#endif
 
     Surface surface;
     surface.position   = input.world_position;
-    surface.normal     = normalize(input.normal); // interpolation shortens it
+    surface.normal     = normal;
     surface.pixel      = int2(input.position.xy);
     surface.base_color = color.rgb;
     surface.specular   = specular;

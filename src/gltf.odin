@@ -8,8 +8,8 @@ package main
 // model shares the model's one Transform. Real parent/child transforms
 // replace this later.
 //
-// Materials: only baseColorFactor, baseColorTexture and roughnessFactor are
-// imported, drawn with a lit shader (Lit_Params + one texture). Metallic is
+// Materials: only baseColorFactor, baseColorTexture, roughnessFactor and alpha
+// cutout (alphaMode MASK) are imported, drawn with lit or lit_cutout. Metallic is
 // ignored, and every material gets GLTF_SPECULAR. Image files are
 // loaded relative to the .gltf; images embedded in buffers or data URIs aren't
 // supported. glTF samplers are ignored (everything uses default_sampler).
@@ -26,11 +26,16 @@ import "vendor:cgltf"
 // direct equivalent). Chosen by eye.
 GLTF_SPECULAR :: [3]f32{0.2, 0.2, 0.2}
 
-// shader must take Lit_Params and one texture (e.g. lit.hlsl).
-add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_Handle {
-    s := r.shaders[shader]
-    assert(s.params_size == size_of(Lit_Params) && s.num_textures == 1,
-        "add_model: the shader must take Lit_Params and one texture")
+// lit draws the opaque materials, and lit_cutout the ones with holes. Both must take
+// Lit_Params and one texture.
+add_model :: proc(r: ^Renderer, path: cstring, lit, lit_cutout: Shader_Handle) -> Model_Handle {
+    for shader in ([]Shader_Handle{lit, lit_cutout}) {
+        s := r.shaders[shader]
+        assert(s.params_size == size_of(Lit_Params) && s.num_textures == 1,
+            "add_model: the shaders must take Lit_Params and one texture")
+    }
+    assert(r.shaders[lit].kind == .Opaque && r.shaders[lit_cutout].kind == .Cutout,
+        "add_model: lit must be Opaque, and lit_cutout Cutout")
 
     options: cgltf.options
     data, result := cgltf.parse_file(options, path)
@@ -51,9 +56,9 @@ add_model :: proc(r: ^Renderer, path: cstring, shader: Shader_Handle) -> Model_H
     materials := make([]Material_Handle, len(data.materials) + 1)
     defer delete(materials)
     for &gltf_material, i in data.materials {
-        materials[i] = add_gltf_material(r, data, &gltf_material, shader, path, image_textures)
+        materials[i] = add_gltf_material(r, data, &gltf_material, lit, lit_cutout, path, image_textures)
     }
-    default_material := add_material(r, shader, {r.white_texture},
+    default_material := add_material(r, lit, {r.white_texture},
         Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1, uv_scale = 1})
 
     model: Model
@@ -157,7 +162,7 @@ add_gltf_primitive_mesh :: proc(r: ^Renderer, primitive: ^cgltf.primitive,
 // The texture is loaded on first use and remembered in image_textures.
 @(private="file")
 add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf.material,
-    shader: Shader_Handle, gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
+    lit, lit_cutout: Shader_Handle, gltf_path: cstring, image_textures: []Maybe(Texture_Handle)) -> Material_Handle {
 
     // glTF's default roughness is 1
     params := Lit_Params{base_color = 1, specular = GLTF_SPECULAR, roughness = 1, uv_scale = 1}
@@ -182,6 +187,12 @@ add_gltf_material :: proc(r: ^Renderer, data: ^cgltf.data, gltf_material: ^cgltf
                 image_textures[index] = texture
             }
         }
+    }
+
+    shader := lit
+    if gltf_material.alpha_mode == .mask {
+        shader = lit_cutout
+        params.alpha_cutoff = gltf_material.alpha_cutoff
     }
     return add_material(r, shader, {texture}, params)
 }
