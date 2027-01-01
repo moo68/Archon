@@ -178,9 +178,10 @@ world_matrix :: proc(transforms: ^Sparse_Set(Transform), entity: Entity) -> matr
 // world: its position, rotation and scale change to be relative to the new parent.
 // Panics if can_set_parent is false.
 //
-// One case isn't exact: when the old or new parent is unevenly scaled, and the object is
-// turned relative to it. Staying the same would take a skew, which position, rotation and
-// scale can't describe. Its position stays exact, but its shape can change a lot.
+// One case can't look the same: when the old or new parent is unevenly scaled, and the object
+// is turned relative to it. That would take a skew, which position, rotation and scale can't
+// describe. The position, the way -Z points (so spot lights too) and the length along each of
+// its axes still stay the same, but the angles between the axes change.
 set_parent :: proc(transforms: ^Sparse_Set(Transform), entity, parent: Entity) {
     transform := get_component(transforms, entity)
     if transform == nil do log.panicf("set_parent: %v is deleted or has no Transform", entity)
@@ -189,20 +190,30 @@ set_parent :: proc(transforms: ^Sparse_Set(Transform), entity, parent: Entity) {
     }
     if transform.parent == parent do return
 
-    // parent's world * local = world, so local = inverse of parent's world * world
-    local := world_matrix(transforms, entity)
-    if parent != {} do local = linalg.inverse(world_matrix(transforms, parent)) * local
+    world        := world_matrix(transforms, entity)
+    parent_world := world_matrix(transforms, parent) // the identity if there's no parent
 
-    // Split it up: the columns are the directions of the object's axes, as long as its
-    // scale, and then its position
-    axes  := (matrix[3,3]f32)(local)
-    scale := [3]f32{linalg.length(axes[0]), linalg.length(axes[1]), linalg.length(axes[2])}
-    if linalg.determinant(axes) < 0 do scale.x = -scale.x // mirrored, which no rotation can do
-    for i in 0..<3 do axes[i] /= scale[i]
+    // parent_world * local = world, so local = inverse of parent_world * world
+    local := linalg.inverse(parent_world) * world
+
+    // Rotation: the directions of the object's axes, which are the columns of local. Only Z is
+    // used as it is. The others are made perpendicular to it, in case of a skew.
+    z := linalg.normalize(local[2].xyz)
+    x := linalg.normalize(linalg.cross(local[1].xyz, z))
+    y := linalg.cross(z, x)
+    axes := matrix[3,3]f32{
+        x.x, y.x, z.x,
+        x.y, y.y, z.y,
+        x.z, y.z, z.z,
+    }
+
+    // Scale: whatever makes each axis as long in the world as it was before
+    unscaled := (matrix[3,3]f32)(parent_world) * axes
+    for i in 0..<3 do transform.scale[i] = linalg.length(world[i].xyz) / linalg.length(unscaled[i])
+    if linalg.determinant((matrix[3,3]f32)(local)) < 0 do transform.scale.x *= -1 // mirrored, which no rotation can do
 
     transform.position = local[3].xyz
-    transform.rotation = linalg.normalize(linalg.quaternion_from_matrix3_f32(axes))
-    transform.scale    = scale
+    transform.rotation = linalg.quaternion_from_matrix3_f32(axes)
     transform.parent   = parent
 }
 

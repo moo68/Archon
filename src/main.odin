@@ -62,7 +62,7 @@ main :: proc() {
     // "// /*" and "// */" make it active.
 
     // Scene 1: the default scene. This ideally really shouldn't change ever.
-    /*
+    ///*
     renderer.ambient_light = {0.03, 0.03, 0.03}
     renderer.sun = {direction = {0.5, -1, -0.6}, color = {1, 0.95, 0.85}, intensity = 0.6, casts_shadows = true}
 
@@ -79,10 +79,10 @@ main :: proc() {
     add_component(&registry.point_lights, lamp, Point_Light{color = {1, 1, 1}, intensity = 2, range = 5, casts_shadows = true})
 
     camera := create_camera({0, 1, 6}, fov = 60 * math.RAD_PER_DEG)
-    */
+    //*/
 
     // Scene 2: Sponza, a large courtyard. Not in git: see .gitignore for where to get it.
-    // /*
+    /*
     renderer.ambient_light = {0.2, 0.23, 0.3} // most of it is in shadow, so it needs far more than scene 1
     renderer.sun = {direction = {0.25, -1, 0.12}, color = {1, 0.95, 0.85}, intensity = 2, casts_shadows = true}
 
@@ -100,7 +100,7 @@ main :: proc() {
 
     camera := create_camera({8, 1.7, 0}, fov = 60 * math.RAD_PER_DEG)
     rotate_camera(&camera, -90 * math.RAD_PER_DEG, 0) // look down the length of the courtyard
-    // */
+    */
 
     // Create an input struct and a clock--the remaining pre-main loop necessities.
     input: Input

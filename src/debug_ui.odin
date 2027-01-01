@@ -254,11 +254,18 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         selected_entity = nil
     }
 
+    dropped: Dropped_Entity
     if imgui.BeginChild("Entity list", {0, imgui.GetTextLineHeightWithSpacing() * 10}, {.Borders, .ResizeY}) {
-        entity_tree(registry, parent = {})
+        dropped = entity_tree(registry, parent = {})
     }
     imgui.EndChild() // needed even if BeginChild returned false
     scroll_to_selected = false
+
+    if dropped != {} {
+        set_parent(&registry.transforms, dropped.entity, dropped.parent)
+        selected_entity    = dropped.entity
+        scroll_to_selected = true // next frame, since the list is already drawn
+    }
 
     entity, selected := selected_entity.?
     if !selected || !is_alive(registry, entity) {
@@ -284,6 +291,12 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         if needed                                     do reason = "The other components need it"
         if button_unless("Remove", reason) {
             remove_component(&registry.transforms, entity)
+        }
+
+        imgui.SameLine()
+        if button_unless("Unparent", "It has no parent" if entity_parent(&registry.transforms, entity) == {} else nil) {
+            set_parent(&registry.transforms, entity, {})
+            scroll_to_selected = true
         }
         imgui.PopID()
     }
@@ -325,10 +338,19 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
     add_component_buttons(r, registry, entity)
 }
 
+// An entity whose row was dropped onto another row, its new parent. The zero value means none was.
+@(private="file")
+Dropped_Entity :: struct {
+    entity, parent: Entity,
+}
+
 // One row for each child of parent, with its own children nested inside (hidden until
 // its arrow or a double click opens it). The zero value lists the entities without a parent.
+//
+// Returns the entity that was dropped onto another this frame. The caller changes its parent
+// once the whole list is drawn, or it could be drawn twice or not at all.
 @(private="file")
-entity_tree :: proc(registry: ^Registry, parent: Entity) {
+entity_tree :: proc(registry: ^Registry, parent: Entity) -> (dropped: Dropped_Entity) {
     for generation, i in registry.generations {
         entity := Entity{u32(i), generation}
 
@@ -339,7 +361,7 @@ entity_tree :: proc(registry: ^Registry, parent: Entity) {
         if label == nil do continue // a deleted index, or an entity without components
 
         nested := has_children(&registry.transforms, entity)
-        flags  := imgui.TreeNodeFlags{.OpenOnArrow, .OpenOnDoubleClick, .SpanAvailWidth, .DrawLinesFull}
+        flags  := imgui.TreeNodeFlags{.OpenOnArrow, .OpenOnDoubleClick, .SpanAvailWidth, .DrawLinesToNodes}
         if !nested                   do flags += {.Leaf} // no arrow
         if selected_entity == entity do flags += {.Selected}
 
@@ -355,11 +377,45 @@ entity_tree :: proc(registry: ^Registry, parent: Entity) {
         if imgui.IsItemClicked() && !imgui.IsItemToggledOpen() do selected_entity = entity
         if scroll_to_selected && selected_entity == entity do imgui.SetScrollHereY()
 
+        if new_child := drag_and_drop_row(registry, entity, label); new_child != {} {
+            dropped = {entity = new_child, parent = entity}
+        }
+
         if open { // always true for a Leaf
-            if nested do entity_tree(registry, entity)
+            if nested {
+                if below := entity_tree(registry, entity); below != {} do dropped = below
+            }
             imgui.TreePop()
         }
     }
+    return
+}
+
+// Lets the row that was just drawn be dragged, and accept other rows. Returns the entity that
+// was dropped onto it this frame, or the zero value. It doesn't accept one that would make a loop.
+@(private="file")
+drag_and_drop_row :: proc(registry: ^Registry, entity: Entity, label: cstring) -> (dropped: Entity) {
+    PAYLOAD_TYPE :: "Entity" // ImGui's name for what is being dragged
+    if !has_component(&registry.transforms, entity) do return
+
+    if imgui.BeginDragDropSource() {
+        dragged := entity
+        imgui.SetDragDropPayload(PAYLOAD_TYPE, &dragged, size_of(dragged)) // ImGui copies it
+        imgui.TextUnformatted(label) // shown next to the mouse
+        imgui.EndDragDropSource()
+    }
+
+    if imgui.BeginDragDropTarget() {
+        payload := imgui.GetDragDropPayload() // look at it before accepting it
+        if payload != nil && payload.DataSize == size_of(Entity) {
+            dragged := (^Entity)(payload.Data)^
+            if is_alive(registry, dragged) && can_set_parent(&registry.transforms, dragged, entity) {
+                if imgui.AcceptDragDropPayload(PAYLOAD_TYPE) != nil do dropped = dragged // only when the button is released
+            }
+        }
+        imgui.EndDragDropTarget()
+    }
+    return
 }
 
 // The zero value if it has no parent, or no Transform.
