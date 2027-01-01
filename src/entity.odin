@@ -39,7 +39,7 @@ Transform :: struct {
     position: [3]f32,
     rotation: quaternion128,
     scale:    [3]f32,
-    parent:   Entity,         // must have a Transform too; the zero value means no parent
+    parent:   Entity,         // the zero value means no parent. Once created, change it only with set_parent
     world:    matrix[4,4]f32, // from the object's space to the world's. Set only by update_world_matrices
 }
 
@@ -151,26 +151,70 @@ transform_local_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
 // Calculates every Transform.world. Call it once per frame, after everything that changes
 // transforms and before everything that reads world (gather_lights and render_frame).
 //
-// Each entity multiplies its way up through its parents, because the set isn't in any
-// useful order: a parent's own world may not have been calculated yet.
-//
-// Parents must never form a loop, or this never ends. They can't, as long as a parent is
-// only chosen when its child is created.
+// It calculates each one from scratch, because the set isn't in any useful order: a
+// parent's own world may not have been calculated yet.
 update_world_matrices :: proc(transforms: ^Sparse_Set(Transform)) {
     for &transform, i in transforms.components {
-        world  := transform_local_matrix(transform)
-        parent := transform.parent
-        for parent != {} {
-            parent_transform := get_component(transforms, parent)
-            if parent_transform == nil {
-                log.panicf("update_world_matrices: %v has an ancestor, %v, that is deleted or has no Transform",
-                    transforms.entities[i], parent)
-            }
-            world  = transform_local_matrix(parent_transform^) * world
-            parent = parent_transform.parent
-        }
-        transform.world = world
+        transform.world = world_matrix(transforms, transforms.entities[i])
     }
+}
+
+// Calculates one entity's world matrix right now, by multiplying its way up through its
+// parents. Transform.world holds the same thing, but only as of the last update_world_matrices.
+world_matrix :: proc(transforms: ^Sparse_Set(Transform), entity: Entity) -> matrix[4,4]f32 {
+    world: matrix[4,4]f32 = 1 // identity
+    for current := entity; current != {}; {
+        transform := get_component(transforms, current)
+        if transform == nil {
+            log.panicf("world_matrix: %v needs the Transform of %v, which is deleted or has none", entity, current)
+        }
+        world   = transform_local_matrix(transform^) * world
+        current = transform.parent
+    }
+    return world
+}
+
+// Moves the entity under another parent, or under none with {}. It stays where it is in the
+// world: its position, rotation and scale change to be relative to the new parent.
+// Panics if can_set_parent is false.
+//
+// One case isn't exact: when the old or new parent is unevenly scaled, and the object is
+// turned relative to it. Staying the same would take a skew, which position, rotation and
+// scale can't describe. Its position stays exact, but its shape can change a lot.
+set_parent :: proc(transforms: ^Sparse_Set(Transform), entity, parent: Entity) {
+    transform := get_component(transforms, entity)
+    if transform == nil do log.panicf("set_parent: %v is deleted or has no Transform", entity)
+    if !can_set_parent(transforms, entity, parent) {
+        log.panicf("set_parent: %v can't go under %v, which is itself or below it", entity, parent)
+    }
+    if transform.parent == parent do return
+
+    // parent's world * local = world, so local = inverse of parent's world * world
+    local := world_matrix(transforms, entity)
+    if parent != {} do local = linalg.inverse(world_matrix(transforms, parent)) * local
+
+    // Split it up: the columns are the directions of the object's axes, as long as its
+    // scale, and then its position
+    axes  := (matrix[3,3]f32)(local)
+    scale := [3]f32{linalg.length(axes[0]), linalg.length(axes[1]), linalg.length(axes[2])}
+    if linalg.determinant(axes) < 0 do scale.x = -scale.x // mirrored, which no rotation can do
+    for i in 0..<3 do axes[i] /= scale[i]
+
+    transform.position = local[3].xyz
+    transform.rotation = linalg.normalize(linalg.quaternion_from_matrix3_f32(axes))
+    transform.scale    = scale
+    transform.parent   = parent
+}
+
+// False if it would make a loop: parent is the entity itself, or somewhere below it.
+can_set_parent :: proc(transforms: ^Sparse_Set(Transform), entity, parent: Entity) -> bool {
+    for current := parent; current != {}; {
+        if current == entity do return false
+        transform := get_component(transforms, current)
+        if transform == nil do log.panicf("can_set_parent: %v is deleted or has no Transform", current)
+        current = transform.parent
+    }
+    return true
 }
 
 // Transforms normals: the inverse transpose of the world matrix's 3x3 part, so
