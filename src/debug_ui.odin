@@ -237,9 +237,15 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
     no_source: cstring = nil if has_source && is_alive(registry, source) else "Select an entity first"
 
     imgui.SameLine()
+    if button_unless("Create child", no_source) { // at its parent's origin
+        entity := add_entity(registry)
+        add_component(&registry.transforms, entity, make_transform(parent = source))
+        selected_entity    = entity
+        scroll_to_selected = true
+    }
+
     if button_unless("Copy entity", no_source if no_source != nil else cannot_copy_reason(registry, source)) {
-        transform := get_component(&registry.transforms, source)
-        selected_entity    = copy_entity(registry, source, parent = transform.parent if transform != nil else {})
+        selected_entity    = copy_entity(registry, source, parent = entity_parent(&registry.transforms, source))
         scroll_to_selected = true
     }
     imgui.SameLine()
@@ -326,9 +332,7 @@ entity_tree :: proc(registry: ^Registry, parent: Entity) {
     for generation, i in registry.generations {
         entity := Entity{u32(i), generation}
 
-        entity_parent: Entity
-        if transform := get_component(&registry.transforms, entity); transform != nil do entity_parent = transform.parent
-        if entity_parent != parent do continue
+        if entity_parent(&registry.transforms, entity) != parent do continue
 
         buffer: [128]byte
         label := entity_label(registry, entity, buffer[:])
@@ -338,6 +342,11 @@ entity_tree :: proc(registry: ^Registry, parent: Entity) {
         flags  := imgui.TreeNodeFlags{.OpenOnArrow, .OpenOnDoubleClick, .SpanAvailWidth, .DrawLinesFull}
         if !nested                   do flags += {.Leaf} // no arrow
         if selected_entity == entity do flags += {.Selected}
+
+        // Open the row if the entity to scroll to is right below it
+        if selected, ok := selected_entity.?; ok && scroll_to_selected {
+            if entity_parent(&registry.transforms, selected) == entity do imgui.SetNextItemOpen(true)
+        }
 
         // ImGui remembers which rows are open by this id. The label wouldn't work, since it changes with the components
         open := imgui.TreeNodeExPtrUnformatted(rawptr(uintptr(entity.index)), flags, label)
@@ -351,6 +360,13 @@ entity_tree :: proc(registry: ^Registry, parent: Entity) {
             imgui.TreePop()
         }
     }
+}
+
+// The zero value if it has no parent, or no Transform.
+@(private="file")
+entity_parent :: proc(transforms: ^Sparse_Set(Transform), entity: Entity) -> Entity {
+    transform := get_component(transforms, entity)
+    return transform.parent if transform != nil else {}
 }
 
 @(private="file")
