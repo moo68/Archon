@@ -72,7 +72,8 @@ Global_Light_Uniforms :: struct {
     sun_casts_shadows:   b32,    // 4 bytes, like HLSL's bool
     sun_color:           [3]f32, // color * intensity
     _light_padding:      f32,
-    sun_view_projection: matrix[4,4]f32, // world space to the shadow map
+    // World space to each cascade's map. Set by render_frame, since they depend on the window's shape
+    sun_view_projections: [NUM_SUN_CASCADES]matrix[4,4]f32,
 }
 
 // All of a frame's lighting, on the CPU. Never uploaded as one piece: render_frame
@@ -146,7 +147,7 @@ add_shadow_view :: proc(data: ^Light_Data, view_projection: matrix[4,4]f32) -> i
 
 // Gathers every light in the scene. Rebuilt from scratch each frame, so moving
 // or changing a light needs nothing else.
-gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_center: [3]f32,
+gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32,
     transforms: ^Sparse_Set(Transform), point_lights: ^Sparse_Set(Point_Light),
     spot_lights: ^Sparse_Set(Spot_Light)) -> (data: Light_Data) {
 
@@ -156,8 +157,7 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32, shadow_cent
         if sun.direction == {} do log.panicf("gather_lights: the sun has an intensity but no direction")
         data.global.sun_direction = linalg.normalize(sun.direction)
         data.global.sun_color     = sun.color * sun.intensity
-        data.global.sun_casts_shadows   = b32(sun.casts_shadows)
-        data.global.sun_view_projection = sun_view_projection(data.global.sun_direction, shadow_center)
+        data.global.sun_casts_shadows = b32(sun.casts_shadows)
     }
 
     // If there's ever more lights in the scene than MAX_LIGHTS, panic!

@@ -5,12 +5,25 @@ import "core:math"
 import "core:math/linalg"
 import sdl "vendor:sdl3"
 
-SUN_MAP_SIZE      :: 4096
 SHADOW_BIAS_SLOPE :: 2
-SUN_NEAR_PLANE    :: 0
-SUN_FAR_PLANE     :: 40
-SUN_BOX_SIZE      :: 24
-SUN_DISTANCE      :: 20
+
+// The sun's shadows come from several maps, called cascades. Each covers everything the
+// camera sees, up to its distance: the first is small and sharp, and the last is large and
+// coarse, for things that are small on the screen anyway. Past the last one, there are no
+// sun shadows. NUM_SUN_CASCADES must match lighting.hlsl.
+NUM_SUN_CASCADES :: 4
+SUN_MAP_SIZE     :: 2048 // width and height of each cascade's map
+
+@(rodata)
+SUN_CASCADE_DISTANCES := [NUM_SUN_CASCADES]f32{3.5, 8, 17, 36}
+
+// Things this far outside a cascade, toward the sun, still cast shadows into it
+SUN_CASTER_DISTANCE :: 20
+
+// Each cascade is wider by this many texels on every side. It must cover what a lookup at
+// the edge needs: SHADOW_OFFSET_TEXELS and the margin in lighting.hlsl, plus half a texel
+// for moving in whole steps.
+SUN_CASCADE_MARGIN :: 8
 
 // A shadow view is one direction a light looks in: a matrix, plus the layer of
 // view_texture that it's drawn into. All lights share this many. Divisible by 6,
@@ -43,7 +56,7 @@ POINT_LIGHT_VIEW_MARGIN :: 8
 Depth_Pipelines :: [Shader_Kind]^sdl.GPUGraphicsPipeline
 
 Shadow_Maps :: struct {
-    sun_texture:  ^sdl.GPUTexture,
+    sun_texture:  ^sdl.GPUTexture, // an array: layer i belongs to cascade i
     view_texture: ^sdl.GPUTexture, // an array: layer i belongs to shadow view i
     pipelines:    Depth_Pipelines,
     sampler:      ^sdl.GPUSampler,
@@ -51,7 +64,7 @@ Shadow_Maps :: struct {
 
 create_shadow_maps :: proc(r: ^Renderer) -> (shadow_maps: Shadow_Maps) {
     shadow_maps.sun_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
-        SUN_MAP_SIZE, SUN_MAP_SIZE)
+        SUN_MAP_SIZE, SUN_MAP_SIZE, NUM_SUN_CASCADES)
     shadow_maps.view_texture = create_render_target(r.device, r.depth_format, {.DEPTH_STENCIL_TARGET, .SAMPLER},
         SHADOW_VIEW_MAP_SIZE, SHADOW_VIEW_MAP_SIZE, MAX_SHADOW_VIEWS)
 
@@ -137,7 +150,7 @@ point_light_view_angle :: proc() -> f32 {
 }
 
 // World space to a shadow view's map, seen from a point or spot light (the sun has
-// sun_view_projection): a pyramid from the light's position to its range. angle is
+// sun_cascades): a pyramid from the light's position to its range. angle is
 // from the center to the edge, like a spot light's outer_angle. direction must be
 // normalized.
 light_view_projection :: proc(position, direction: [3]f32, angle, range: f32) -> matrix[4,4]f32 {
@@ -151,9 +164,28 @@ light_view_projection :: proc(position, direction: [3]f32, angle, range: f32) ->
     return projection * view
 }
 
-// World space to the shadow map: a box around center, seen from the sun.
+// World space to each cascade's map. direction is the sun's, normalized.
+sun_cascades :: proc(direction: [3]f32, cam: Camera, aspect: f32) -> (view_projections: [NUM_SUN_CASCADES]matrix[4,4]f32) {
+    // How far the corners of the view are from its center line, at a distance of 1
+    corner := math.tan(cam.fov / 2) * math.sqrt(1 + aspect * aspect)
+
+    for distance, i in SUN_CASCADE_DISTANCES {
+        // What the camera sees up to this distance is a pyramid. This is the smallest sphere
+        // around it: through its tip (the camera) and the corners of its far side. With a wide
+        // view, that far side is so large that the sphere is centered on it.
+        // A sphere, because its size stays the same when the camera turns. If the box changed
+        // size, shadow edges would shimmer.
+        center_distance := min(distance * (1 + corner * corner) / 2, distance)
+        radius          := max(center_distance, distance * corner)
+
+        view_projections[i] = sun_view_projection(direction, cam.position + cam.forward * center_distance, radius)
+    }
+    return
+}
+
+// World space to one cascade's map: a box around a sphere, seen from the sun.
 // direction must be normalized.
-sun_view_projection :: proc(direction, center: [3]f32) -> matrix[4,4]f32 {
+sun_view_projection :: proc(direction, center: [3]f32, radius: f32) -> matrix[4,4]f32 {
     up := view_up(direction)
 
     // Move the box only in whole-texel steps along the map's own axes. Otherwise
@@ -161,27 +193,31 @@ sun_view_projection :: proc(direction, center: [3]f32) -> matrix[4,4]f32 {
     // shadow edges crawl.
     shadow_map_right := linalg.normalize(linalg.cross(direction, up))
     shadow_map_up    := linalg.cross(shadow_map_right, direction)
-    texel_size       := f32(SUN_BOX_SIZE) / SUN_MAP_SIZE // world units
+    box_size         := 2 * radius * SUN_MAP_SIZE / (SUN_MAP_SIZE - 2 * SUN_CASCADE_MARGIN)
+    texel_size       := box_size / SUN_MAP_SIZE // world units
     x := linalg.dot(center, shadow_map_right)
     y := linalg.dot(center, shadow_map_up)
     center := center // parameters can't be assigned to
     center += shadow_map_right * (math.round(x / texel_size) * texel_size - x)
     center += shadow_map_up    * (math.round(y / texel_size) * texel_size - y)
 
-    sun_projection := orthographic(SUN_BOX_SIZE, SUN_BOX_SIZE, SUN_NEAR_PLANE, SUN_FAR_PLANE)
-    sun_view := linalg.matrix4_look_at_f32(center - direction * SUN_DISTANCE, center, up)
+    distance_to_center := SUN_CASTER_DISTANCE + box_size / 2
+    sun_projection := orthographic(box_size, box_size, 0, distance_to_center + box_size / 2)
+    sun_view       := linalg.matrix4_look_at_f32(center - direction * distance_to_center, center, up)
 
     return sun_projection * sun_view
 }
 
-// Draws every shadow map this frame needs: the sun's, if it casts shadows, and
+// Draws every shadow map this frame needs: the sun's cascades, if it casts shadows, and
 // one layer per shadow view. Doesn't know which light a view belongs to.
 render_shadow_maps :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, lights: Light_Data,
     transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
     if lights.global.sun_casts_shadows {
-        render_depth(command_buffer, r, r.shadow_maps.sun_texture, 0, r.shadow_maps.pipelines,
-            lights.global.sun_view_projection, transforms, renderables)
+        for view_projection, i in lights.global.sun_view_projections {
+            render_depth(command_buffer, r, r.shadow_maps.sun_texture, u32(i), r.shadow_maps.pipelines,
+                view_projection, transforms, renderables)
+        }
     }
     for i in 0..<lights.num_shadow_views {
         render_depth(command_buffer, r, r.shadow_maps.view_texture, i, r.shadow_maps.pipelines,

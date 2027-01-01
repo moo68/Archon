@@ -125,7 +125,7 @@ main :: proc() {
 
         update_debug_ui(&renderer, &registry, camera, input)
 
-        lights := gather_lights(renderer.sun, renderer.ambient_light, camera.position + camera.forward * 8,
+        lights := gather_lights(renderer.sun, renderer.ambient_light,
             &registry.transforms, &registry.point_lights, &registry.spot_lights)
         render_frame(&renderer, camera, clock.time, lights, &registry.transforms, &registry.renderables)
     }

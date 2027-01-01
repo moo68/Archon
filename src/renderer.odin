@@ -266,6 +266,11 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
         // Make sure the render targets match the swapchain size
         ensure_render_targets(r, swapchain_w, swapchain_h)
 
+        lights := lights // parameters can't be assigned to
+        if lights.global.sun_casts_shadows {
+            lights.global.sun_view_projections = sun_cascades(lights.global.sun_direction, cam, aspect)
+        }
+
         upload_light_buffers(command_buffer, r.device, r.light_buffers, lights)
 
         render_shadow_maps(command_buffer, r, lights, transforms, renderables)
@@ -306,8 +311,7 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
         sdl.PushGPUVertexUniformData(command_buffer, 0, &frame, size_of(frame))
         sdl.PushGPUFragmentUniformData(command_buffer, 0, &frame, size_of(frame))
 
-        global_lights := lights.global // parameters aren't addressable
-        sdl.PushGPUFragmentUniformData(command_buffer, 2, &global_lights, size_of(global_lights))
+        sdl.PushGPUFragmentUniformData(command_buffer, 2, &lights.global, size_of(lights.global))
 
         storage_buffers := [NUM_FRAME_STORAGE_BUFFERS]^sdl.GPUBuffer{r.light_buffers.lights, r.light_buffers.shadow_views}
         sdl.BindGPUFragmentStorageBuffers(render_pass, 0, &storage_buffers[0], NUM_FRAME_STORAGE_BUFFERS)

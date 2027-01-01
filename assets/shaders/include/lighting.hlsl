@@ -5,6 +5,7 @@
 //         + specular * highlight from each light
 
 static const float SHADOW_OFFSET_TEXELS = 3.4; // see shadow_normal_offset
+static const uint  NUM_SUN_CASCADES     = 4;   // must match shadows.odin
 
 // Mirrors GPU_Light in lights.odin. Change both together.
 struct GPU_Light {
@@ -28,14 +29,15 @@ cbuffer Global_Light_Uniforms : register(b2, space3) {
     bool      sun_casts_shadows;
     float3    sun_color;     // color * intensity
     float     _light_padding; // cbuffer fields are global names, and lit.hlsl has a _padding too
-    float4x4  sun_view_projection;
+    float4x4  sun_view_projections[NUM_SUN_CASCADES]; // world space to each cascade's map
 };
 
 // Storage buffers: like arrays, but without the 4 KB limit of uniforms
 StructuredBuffer<GPU_Light> lights       : register(t7, space2); // the first num_lights are in use
 StructuredBuffer<float4x4>  shadow_views : register(t8, space2); // world space to each view's map
 
-Texture2D              sun_shadow_map     : register(t0, space2);
+// One layer per cascade, from small and sharp to large and coarse
+Texture2DArray         sun_shadow_maps    : register(t0, space2);
 SamplerComparisonState sun_shadow_sampler : register(s0, space2);
 
 // One layer per shadow view: layer i is what shadow_views[i] sees
@@ -100,24 +102,30 @@ float shadow_normal_offset(float4x4 view_projection, float w, float map_size) {
 
 // 1 if sunlight reaches this point, 0 if it doesn't, and in between at a shadow's edge.
 float sun_visibility(float3 world_position, float3 normal) {
-    float width, height;
-    sun_shadow_map.GetDimensions(width, height);
-    world_position += normal * shadow_normal_offset(sun_view_projection, 1.0, width);
+    float width, height, num_layers;
+    sun_shadow_maps.GetDimensions(width, height, num_layers);
 
-    float4 sun_position = mul(sun_view_projection, float4(world_position, 1.0));
-    float2 uv = sun_position.xy * float2(0.5, -0.5) + 0.5;
+    // Use the first cascade that contains the point, since it's the sharpest
+    for (uint cascade = 0; cascade < NUM_SUN_CASCADES; cascade++) {
+        float4x4 view_projection = sun_view_projections[cascade];
+        float3   offset          = normal * shadow_normal_offset(view_projection, 1.0, width);
+        float3   sun_position    = mul(view_projection, float4(world_position + offset, 1.0)).xyz;
+        float2   uv              = sun_position.xy * float2(0.5, -0.5) + 0.5;
 
-    if (any(uv < 0.0) || any(uv > 1.0) || sun_position.z > 1.0) return 1.0;
+        float margin = 3.0 / width; // the 5x5 average reads up to 2.5 texels away
+        if (any(uv < margin) || any(uv > 1.0 - margin) || sun_position.z < 0.0 || sun_position.z > 1.0) continue;
 
-    // Average 5x5 comparisons, for a soft edge
-    float total_visibility = 0;
-    for (int x = -2; x <= 2; x++) {
-        for (int y = -2; y <= 2; y++) {
-            float2 coordinates = uv + float2(x, y) / width;
-            total_visibility += sun_shadow_map.SampleCmpLevelZero(sun_shadow_sampler, coordinates, sun_position.z);
+        // Average 5x5 comparisons, for a soft edge
+        float total_visibility = 0;
+        for (int x = -2; x <= 2; x++) {
+            for (int y = -2; y <= 2; y++) {
+                float3 coordinates = float3(uv + float2(x, y) / width, cascade);
+                total_visibility += sun_shadow_maps.SampleCmpLevelZero(sun_shadow_sampler, coordinates, sun_position.z);
+            }
         }
+        return total_visibility / 25.0;
     }
-    return total_visibility / 25.0;
+    return 1.0; // farther away than any cascade reaches
 }
 
 // Like sun_visibility, for one shadow view.
