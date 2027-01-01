@@ -6,6 +6,7 @@
 
 static const float SHADOW_OFFSET_TEXELS = 3.4; // see shadow_normal_offset
 static const uint  NUM_SUN_CASCADES     = 4;   // must match shadows.odin
+static const float SUN_CASCADE_FADE     = 0.1; // how much of a cascade's width, at each edge, fades into the next one
 
 // Mirrors GPU_Light in lights.odin. Change both together.
 struct GPU_Light {
@@ -105,15 +106,21 @@ float sun_visibility(float3 world_position, float3 normal) {
     float width, height, num_layers;
     sun_shadow_maps.GetDimensions(width, height, num_layers);
 
-    // Use the first cascade that contains the point, since it's the sharpest
+    // Use the first cascade that contains the point, since it's the sharpest. Near its edge,
+    // fade into the next one, or there would be a visible line where the sharpness changes.
+    float visibility = 0.0;
+    float remaining  = 1.0; // the share of the answer that's left for the next cascades
     for (uint cascade = 0; cascade < NUM_SUN_CASCADES; cascade++) {
         float4x4 view_projection = sun_view_projections[cascade];
         float3   offset          = normal * shadow_normal_offset(view_projection, 1.0, width);
         float3   sun_position    = mul(view_projection, float4(world_position + offset, 1.0)).xyz;
         float2   uv              = sun_position.xy * float2(0.5, -0.5) + 0.5;
 
-        float margin = 3.0 / width; // the 5x5 average reads up to 2.5 texels away
-        if (any(uv < margin) || any(uv > 1.0 - margin) || sun_position.z < 0.0 || sun_position.z > 1.0) continue;
+        // How far inside the cascade the point is, from its nearest side: 0 at the edge, 0.5 in the middle
+        float  margin = 3.0 / width; // the 5x5 average reads up to 2.5 texels away
+        float2 inside = min(uv, 1.0 - uv) - margin;
+        float  edge   = min(min(inside.x, inside.y), min(sun_position.z, 1.0 - sun_position.z));
+        if (edge <= 0.0) continue; // outside
 
         // Average 5x5 comparisons, for a soft edge
         float total_visibility = 0;
@@ -123,9 +130,13 @@ float sun_visibility(float3 world_position, float3 normal) {
                 total_visibility += sun_shadow_maps.SampleCmpLevelZero(sun_shadow_sampler, coordinates, sun_position.z);
             }
         }
-        return total_visibility / 25.0;
+
+        float share = remaining * min(edge / SUN_CASCADE_FADE, 1.0);
+        visibility += share * total_visibility / 25.0;
+        remaining  -= share;
+        if (remaining <= 0.0) break; // not near the edge, so this cascade was enough
     }
-    return 1.0; // farther away than any cascade reaches
+    return visibility + remaining; // past the last cascade, everything is lit
 }
 
 // Like sun_visibility, for one shadow view.
