@@ -240,7 +240,7 @@ shutdown_renderer :: proc(r: ^Renderer) {
 // Draws every renderable, then presents the frame.
 // What gets drawn is driven by the renderables set; each one's transform is
 // looked up by entity. Takes only the two component sets it needs; lights
-// arrive already gathered (see gather_lights).
+// arrive already gathered (see gather_lights). Call update_world_matrices first.
 render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
     transforms: ^Sparse_Set(Transform), renderables: ^Sparse_Set(Renderable)) {
 
@@ -333,8 +333,8 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
             mat    := r.materials[renderable.material]
             shader := r.shaders[mat.shader]
             object := Object_Uniforms{
-                model         = transform_matrix(transform^),
-                normal_matrix = transform_normal_matrix(transform^),
+                model         = transform.world,
+                normal_matrix = transform_normal_matrix(transform.world),
             }
 
             sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe_pipeline if r.show_wireframe else shader.fill_pipeline)

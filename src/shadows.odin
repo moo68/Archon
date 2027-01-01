@@ -256,7 +256,7 @@ render_depth :: proc(command_buffer: ^sdl.GPUCommandBuffer, r: ^Renderer, textur
         if transform == nil do log.panicf("render_depth: %v has a Renderable but no Transform", entity)
 
         object := Object_Uniforms{
-            model = transform_matrix(transform^),
+            model = transform.world,
         }
         sdl.PushGPUVertexUniformData(command_buffer, 1, &object, size_of(object))
 

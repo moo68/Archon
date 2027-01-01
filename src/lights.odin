@@ -14,8 +14,8 @@ import sdl "vendor:sdl3"
 // frame, and every lit pixel loops over all of them.
 MAX_LIGHTS :: 64
 
-// Shines in every direction from its entity's Transform.position (rotation and
-// scale don't matter).
+// Shines in every direction from its entity's position in the world. Rotation and
+// scale don't matter: no Transform ever changes range or intensity.
 Point_Light :: struct {
     color:     [3]f32,
     intensity: f32,    // brightness at a distance of 1 unit
@@ -23,8 +23,8 @@ Point_Light :: struct {
     casts_shadows: bool, // off by default: it takes 6 of the MAX_SHADOW_VIEWS, and draws the scene 6 more times
 }
 
-// Shines in a cone from its entity's Transform.position, along the direction the
-// transform's rotation points -Z (the same forward as glTF lights).
+// Shines in a cone from its entity's position in the world, along the direction its -Z
+// points there (the same forward as glTF lights). Scale never changes range, intensity or the angles.
 // The angles go from the center of the cone to its edge, in radians: full
 // brightness inside inner_angle, fading to zero at outer_angle.
 Spot_Light :: struct {
@@ -146,7 +146,7 @@ add_shadow_view :: proc(data: ^Light_Data, view_projection: matrix[4,4]f32) -> i
 }
 
 // Gathers every light in the scene. Rebuilt from scratch each frame, so moving
-// or changing a light needs nothing else.
+// or changing a light needs nothing else. Call update_world_matrices first.
 gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32,
     transforms: ^Sparse_Set(Transform), point_lights: ^Sparse_Set(Point_Light),
     spot_lights: ^Sparse_Set(Spot_Light)) -> (data: Light_Data) {
@@ -171,17 +171,19 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32,
         if transform == nil do log.panicf("gather_lights: %v has a Point_Light but no Transform", entity)
         if light.range <= 0 do log.panicf("gather_lights: %v has a Point_Light with range %v", entity, light.range)
 
+        position := transform.world[3].xyz // the last column is where the object's origin ends up
+
         first_shadow_view: i32 = -1
         if light.casts_shadows {
             first_shadow_view = i32(data.num_shadow_views)
             for direction in POINT_LIGHT_VIEW_DIRECTIONS {
-                add_shadow_view(&data, light_view_projection(transform.position, direction,
+                add_shadow_view(&data, light_view_projection(position, direction,
                     point_light_view_angle(), light.range))
             }
         }
 
         data.lights[data.global.num_lights] = {
-            position    = transform.position,
+            position    = position,
             range       = light.range,
             color       = light.color * light.intensity,
             cone_scale  = 0,
@@ -202,7 +204,8 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32,
                 entity, light.inner_angle, light.outer_angle)
         }
 
-        direction := linalg.normalize(linalg.mul(transform.rotation, [3]f32{0, 0, -1}))
+        position  := transform.world[3].xyz
+        direction := linalg.normalize(-transform.world[2].xyz) // the third column is where +Z points
 
         // A light that casts shadows takes the next free shadow view
         first_shadow_view: i32 = -1
@@ -211,7 +214,7 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32,
                 log.panicf("gather_lights: %v has a Spot_Light that casts shadows, but its outer angle (%v radians) is over MAX_SHADOW_OUTER_ANGLE",
                     entity, light.outer_angle)
             }
-            first_shadow_view = add_shadow_view(&data, light_view_projection(transform.position, direction,
+            first_shadow_view = add_shadow_view(&data, light_view_projection(position, direction,
                 light.outer_angle, light.range))
         }
 
@@ -221,7 +224,7 @@ gather_lights :: proc(sun: Directional_Light, ambient_light: [3]f32,
         scale     := 1 / max(math.cos(light.inner_angle) - cos_outer, 0.0001)
 
         data.lights[data.global.num_lights] = {
-            position    = transform.position,
+            position    = position,
             range       = light.range,
             color       = light.color * light.intensity,
             cone_scale  = scale,

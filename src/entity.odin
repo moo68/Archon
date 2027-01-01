@@ -33,10 +33,14 @@ Registry :: struct {
     spot_lights:  Sparse_Set(Spot_Light),
 }
 
+// Where an entity is. position, rotation and scale are relative to the parent, or to
+// the world if there's no parent.
 Transform :: struct {
     position: [3]f32,
     rotation: quaternion128,
     scale:    [3]f32,
+    parent:   Entity,         // must have a Transform too; the zero value means no parent
+    world:    matrix[4,4]f32, // from the object's space to the world's. Set only by update_world_matrices
 }
 
 Renderable :: struct {
@@ -114,19 +118,48 @@ add_model_entities :: proc(registry: ^Registry, r: ^Renderer, model: Model_Handl
 
 // Always create Transforms with this: a zero-initialized Transform has zero
 // scale and an invalid rotation, which makes the object invisible.
+// Its world matrix is all zeros until the next update_world_matrices.
 make_transform :: proc(position := [3]f32{0, 0, 0},
                        rotation := linalg.QUATERNIONF32_IDENTITY,
-                       scale    := [3]f32{1, 1, 1}) -> Transform {
-    return {position, rotation, scale}
+                       scale    := [3]f32{1, 1, 1},
+                       parent   := Entity{}) -> Transform {
+    return {position = position, rotation = rotation, scale = scale, parent = parent}
 }
 
-transform_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
+// From the object's space to its parent's. Without a parent, that's the world.
+// To place something in the world, use Transform.world instead.
+transform_local_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
     return linalg.matrix4_from_trs_f32(t.position, t.rotation, t.scale)
 }
 
-// Transforms normals: the inverse transpose of the model matrix's 3x3 part, so
+// Calculates every Transform.world. Call it once per frame, after everything that changes
+// transforms and before everything that reads world (gather_lights and render_frame).
+//
+// Each entity multiplies its way up through its parents, because the set isn't in any
+// useful order: a parent's own world may not have been calculated yet.
+//
+// Parents must never form a loop, or this never ends. They can't, as long as a parent is
+// only chosen when its child is created.
+update_world_matrices :: proc(transforms: ^Sparse_Set(Transform)) {
+    for &transform, i in transforms.components {
+        world  := transform_local_matrix(transform)
+        parent := transform.parent
+        for parent != {} {
+            parent_transform := get_component(transforms, parent)
+            if parent_transform == nil {
+                log.panicf("update_world_matrices: %v has an ancestor, %v, that is deleted or has no Transform",
+                    transforms.entities[i], parent)
+            }
+            world  = transform_local_matrix(parent_transform^) * world
+            parent = parent_transform.parent
+        }
+        transform.world = world
+    }
+}
+
+// Transforms normals: the inverse transpose of the world matrix's 3x3 part, so
 // non-uniform scale doesn't skew them. The results aren't unit length;
-// shaders normalize. Every scale component must be nonzero.
-transform_normal_matrix :: proc(t: Transform) -> matrix[4,4]f32 {
-    return (matrix[4,4]f32)(linalg.inverse_transpose((matrix[3,3]f32)(transform_matrix(t))))
+// shaders normalize. Every scale component must be nonzero, including the parents'.
+transform_normal_matrix :: proc(world: matrix[4,4]f32) -> matrix[4,4]f32 {
+    return (matrix[4,4]f32)(linalg.inverse_transpose((matrix[3,3]f32)(world)))
 }

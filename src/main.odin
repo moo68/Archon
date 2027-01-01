@@ -125,6 +125,9 @@ main :: proc() {
 
         update_debug_ui(&renderer, &registry, camera, input)
 
+        // Everything that changes transforms goes above this line, and everything that draws goes below
+        update_world_matrices(&registry.transforms)
+
         lights := gather_lights(renderer.sun, renderer.ambient_light,
             &registry.transforms, &registry.point_lights, &registry.spot_lights)
         render_frame(&renderer, camera, clock.time, lights, &registry.transforms, &registry.renderables)
