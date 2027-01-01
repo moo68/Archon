@@ -4,9 +4,8 @@ package main
 // Each triangle primitive becomes one Mesh; a Model is the list of them.
 //
 // Node transforms are BAKED into the vertices at load time (positions by the
-// node's world matrix, normals by its inverse transpose), so every part of a
-// model shares the model's one Transform. Real parent/child transforms
-// replace this later.
+// node's world matrix, normals by its inverse transpose), so a model's parts need no
+// transforms of their own. The cost: parts can't move on their own the way the file's nodes could.
 //
 // Materials: only baseColorFactor, baseColorTexture, normalTexture, roughnessFactor and alpha
 // cutout (alphaMode MASK) are imported, drawn with lit or lit_cutout. Metallic is

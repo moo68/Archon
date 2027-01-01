@@ -79,9 +79,10 @@ is_alive :: proc(registry: ^Registry, entity: Entity) -> bool {
     return int(entity.index) < len(registry.generations) && registry.generations[entity.index] == entity.generation
 }
 
-// Removes all of the entity's components and frees its index for reuse. Every
-// copy of this Entity is out of date afterwards: is_alive and has_component
-// return false, and get_component returns nil. Panics if it's already deleted.
+// Removes all of the entity's components and frees its index for reuse, after doing the
+// same to its children, their children, and so on. Every copy of this Entity is out of
+// date afterwards: is_alive and has_component return false, and get_component returns nil.
+// Panics if it's already deleted.
 //
 // Limits to know about:
 //   - Adding a component to a deleted entity is NOT caught, because add_component
@@ -96,6 +97,17 @@ is_alive :: proc(registry: ^Registry, entity: Entity) -> bool {
 delete_entity :: proc(registry: ^Registry, entity: Entity) {
     if !is_alive(registry, entity) do log.panicf("delete_entity: %v doesn't exist or is already deleted", entity)
 
+    // Its children are the transforms that name it as their parent
+    transforms := &registry.transforms
+    for i := 0; i < len(transforms.components); {
+        if transforms.components[i].parent == entity {
+            delete_entity(registry, transforms.entities[i])
+            i = 0 // that moved other transforms to new slots, so start over
+        } else {
+            i += 1
+        }
+    }
+
     if has_component(&registry.transforms, entity)   do remove_component(&registry.transforms, entity)
     if has_component(&registry.renderables, entity)  do remove_component(&registry.renderables, entity)
     if has_component(&registry.point_lights, entity) do remove_component(&registry.point_lights, entity)
@@ -105,15 +117,19 @@ delete_entity :: proc(registry: ^Registry, entity: Entity) {
     append(&registry.free_indices, entity.index)
 }
 
-// Convenience wrapper: one entity per part of the model (a model has a
-// variable number of parts), each given the same Transform and its part's
-// Renderable via the calls above.
-add_model_entities :: proc(registry: ^Registry, r: ^Renderer, model: Model_Handle, transform: Transform) {
+// Convenience wrapper: a root entity with only the given Transform, and one child per
+// part of the model (a model has a variable number of parts) with its part's Renderable.
+// Returns the root: moving or deleting it does the same to the whole model.
+add_model_entities :: proc(registry: ^Registry, r: ^Renderer, model: Model_Handle, transform: Transform) -> Entity {
+    root := add_entity(registry)
+    add_component(&registry.transforms, root, transform)
+
     for part in r.models[model].parts {
         entity := add_entity(registry)
-        add_component(&registry.transforms, entity, transform)
+        add_component(&registry.transforms, entity, make_transform(parent = root))
         add_component(&registry.renderables, entity, Renderable{mesh = part.mesh, material = part.material})
     }
+    return root
 }
 
 // Always create Transforms with this: a zero-initialized Transform has zero
