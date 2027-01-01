@@ -40,6 +40,7 @@ main :: proc() {
     // what's loaded here). A new Renderable in the UI starts with the first mesh
     // and material, so those are the plain cube and white.
     cube_mesh       := add_cube_mesh(&renderer)
+    sphere_mesh     := add_sphere_mesh(&renderer)
     face_texture    := add_texture(&renderer, "../assets/textures/awesomeface.png")
     missing_texture := add_texture(&renderer, "../assets/textures/missing.png")
     checkerboard_texture := add_texture(&renderer, "../assets/textures/checkerboard.png") // 14 x 14 squares

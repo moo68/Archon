@@ -249,65 +249,6 @@ load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUS
     return stage_shader
 }
 
-// A unit cube with per-face normals, colors and UVs. Each face has its own 4
-// vertices, so these don't blend across edges.
-add_cube_mesh :: proc(r: ^Renderer) -> Mesh_Handle {
-    positions := [24][3]f32{
-        {-0.5, -0.5,  0.5}, { 0.5, -0.5,  0.5}, { 0.5,  0.5,  0.5}, {-0.5,  0.5,  0.5}, // +Z (front)
-        { 0.5, -0.5, -0.5}, {-0.5, -0.5, -0.5}, {-0.5,  0.5, -0.5}, { 0.5,  0.5, -0.5}, // -Z (back)
-        { 0.5, -0.5,  0.5}, { 0.5, -0.5, -0.5}, { 0.5,  0.5, -0.5}, { 0.5,  0.5,  0.5}, // +X (right)
-        {-0.5, -0.5, -0.5}, {-0.5, -0.5,  0.5}, {-0.5,  0.5,  0.5}, {-0.5,  0.5, -0.5}, // -X (left)
-        {-0.5,  0.5,  0.5}, { 0.5,  0.5,  0.5}, { 0.5,  0.5, -0.5}, {-0.5,  0.5, -0.5}, // +Y (top)
-        {-0.5, -0.5, -0.5}, { 0.5, -0.5, -0.5}, { 0.5, -0.5,  0.5}, {-0.5, -0.5,  0.5}, // -Y (bottom)
-    }
-    // One color per face, in the same face order as positions
-    face_colors := [6][4]f32{
-        {1, 0, 0, 1}, // +Z red
-        {0, 1, 0, 1}, // -Z green
-        {0, 0, 1, 1}, // +X blue
-        {1, 1, 0, 1}, // -X yellow
-        {1, 0, 1, 1}, // +Y magenta
-        {0, 1, 1, 1}, // -Y cyan
-    }
-    // One outward normal per face, in the same face order as positions
-    face_normals := [6][3]f32{{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}}
-    // Each face's 4 vertices go bottom-left, bottom-right, top-right, top-left (seen from outside).
-    // UV (0,0) is the TOP-left of the image, so the bottom of the face gets v = 1.
-    face_uvs := [4][2]f32{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
-
-    normals:  [24][3]f32
-    colors:   [24][4]f32
-    uvs:      [24][2]f32
-    tangents: [24][4]f32 // all zeros: no normal maps on this cube
-    for i in 0..<24 {
-        normals[i] = face_normals[i / 4]
-        colors[i]  = face_colors[i / 4]
-        uvs[i]     = face_uvs[i % 4]
-    }
-
-    // Every face uses the same pattern as a quad: (0,1,2), (2,3,0), shifted by 4 per face
-    indices: [36]u32
-    for face in 0..<6 {
-        base := u32(face * 4)
-        i    := face * 6
-        indices[i + 0] = base + 0
-        indices[i + 1] = base + 1
-        indices[i + 2] = base + 2
-        indices[i + 3] = base + 2
-        indices[i + 4] = base + 3
-        indices[i + 5] = base + 0
-    }
-
-    return add_mesh(r, {
-        positions = positions[:],
-        normals   = normals[:],
-        colors    = colors[:],
-        uvs       = uvs[:],
-        tangents  = tangents[:],
-        indices   = indices[:],
-    })
-}
-
 // The bytes of one attribute's stream in data (empty if the mesh doesn't have it).
 mesh_data_stream :: proc(data: Mesh_Data, attribute: Vertex_Attribute) -> []byte {
     switch attribute {
