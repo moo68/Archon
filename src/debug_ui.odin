@@ -238,7 +238,8 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
 
     imgui.SameLine()
     if button_unless("Copy entity", no_source if no_source != nil else cannot_copy_reason(registry, source)) {
-        selected_entity    = copy_entity(registry, source)
+        transform := get_component(&registry.transforms, source)
+        selected_entity    = copy_entity(registry, source, parent = transform.parent if transform != nil else {})
         scroll_to_selected = true
     }
     imgui.SameLine()
@@ -272,7 +273,10 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         // render_frame and gather_lights panic if one of these has no Transform
         needed := has_component(&registry.renderables, entity) ||
             has_component(&registry.point_lights, entity) || has_component(&registry.spot_lights, entity)
-        if button_unless("Remove", "The other components need it" if needed else nil) {
+        reason: cstring
+        if has_children(&registry.transforms, entity) do reason = "Its children need it"
+        if needed                                     do reason = "The other components need it"
+        if button_unless("Remove", reason) {
             remove_component(&registry.transforms, entity)
         }
         imgui.PopID()
@@ -357,10 +361,11 @@ has_children :: proc(transforms: ^Sparse_Set(Transform), entity: Entity) -> bool
     return false
 }
 
-// A new entity with a copy of every component, in the same place as the original.
+// A new entity with a copy of every component, and copies of all its children, theirs, and
+// so on. Given the source's own parent, the copy is in the same place as the original.
 // Check cannot_copy_reason first. Every component type needs a line here.
 @(private="file")
-copy_entity :: proc(registry: ^Registry, source: Entity) -> Entity {
+copy_entity :: proc(registry: ^Registry, source, parent: Entity) -> Entity {
     copy_component :: proc(set: ^Sparse_Set($T), source, target: Entity) {
         component := get_component(set, source)
         if component == nil do return
@@ -373,15 +378,32 @@ copy_entity :: proc(registry: ^Registry, source: Entity) -> Entity {
     copy_component(&registry.renderables,  source, target)
     copy_component(&registry.point_lights, source, target)
     copy_component(&registry.spot_lights,  source, target)
+
+    transforms := &registry.transforms
+    if transform := get_component(transforms, target); transform != nil do transform.parent = parent
+
+    // Copies go at the end of the set, so they never move the transforms still to be checked
+    for i in 0..<len(transforms.components) {
+        if transforms.components[i].parent == source do copy_entity(registry, transforms.entities[i], parent = target)
+    }
     return target
 }
 
-// Why a copy of this entity would make gather_lights panic, or nil if it wouldn't.
+// Why a copy of this entity and its children would make gather_lights panic, or nil if it wouldn't.
 @(private="file")
 cannot_copy_reason :: proc(registry: ^Registry, entity: Entity) -> cstring {
-    num_lights := len(registry.point_lights.components) + len(registry.spot_lights.components)
-    num_views  := shadow_views_in_use(registry)
+    copied_lights, copied_views := count_lights(registry, entity)
+    num_lights := len(registry.point_lights.components) + len(registry.spot_lights.components) + copied_lights
+    num_views  := shadow_views_in_use(registry) + copied_views
 
+    if num_lights > MAX_LIGHTS      do return "MAX_LIGHTS reached"
+    if num_views > MAX_SHADOW_VIEWS do return "Not enough shadow views left: turn off its shadows first"
+    return nil
+}
+
+// How many lights the entity and everything below it have, and how many shadow views those use.
+@(private="file")
+count_lights :: proc(registry: ^Registry, entity: Entity) -> (num_lights, num_views: int) {
     if light := get_component(&registry.point_lights, entity); light != nil {
         num_lights += 1
         if light.casts_shadows do num_views += NUM_POINT_LIGHT_VIEWS
@@ -390,9 +412,13 @@ cannot_copy_reason :: proc(registry: ^Registry, entity: Entity) -> cstring {
         num_lights += 1
         if light.casts_shadows do num_views += 1
     }
-    if num_lights > MAX_LIGHTS      do return "MAX_LIGHTS reached"
-    if num_views > MAX_SHADOW_VIEWS do return "Not enough shadow views left: turn off its shadows first"
-    return nil
+    for transform, i in registry.transforms.components {
+        if transform.parent != entity do continue
+        child_lights, child_views := count_lights(registry, registry.transforms.entities[i])
+        num_lights += child_lights
+        num_views  += child_views
+    }
+    return
 }
 
 // One button for each component the entity doesn't have. It must have a Transform.
