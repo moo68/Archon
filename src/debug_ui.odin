@@ -27,7 +27,7 @@ selected_entity: Maybe(Entity)
 selected_material: Material_Handle
 
 @(private="file")
-scroll_to_selected: bool // set when an entity is created or copied, since it's added at the end of the list
+scroll_to_selected: bool // set when an entity is created or copied, since its row may be out of view
 
 // The selected entity's rotation in degrees, as shown in the UI. Many angles
 // describe the same rotation, so converting from the quaternion every frame
@@ -248,19 +248,10 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
     }
 
     if imgui.BeginChild("Entity list", {0, imgui.GetTextLineHeightWithSpacing() * 10}, {.Borders, .ResizeY}) {
-        for generation, i in registry.generations {
-            entity := Entity{u32(i), generation}
-            buffer: [128]byte
-            label := entity_label(registry, entity, buffer[:])
-            if label == nil do continue // a deleted index, or an entity without components
-            if imgui.Selectable(label, selected_entity == entity) do selected_entity = entity
-            if scroll_to_selected && selected_entity == entity {
-                imgui.SetScrollHereY()
-                scroll_to_selected = false
-            }
-        }
+        entity_tree(registry, parent = {})
     }
     imgui.EndChild() // needed even if BeginChild returned false
+    scroll_to_selected = false
 
     entity, selected := selected_entity.?
     if !selected || !is_alive(registry, entity) {
@@ -322,6 +313,48 @@ entities_section :: proc(r: ^Renderer, registry: ^Registry, cam: Camera) {
         return
     }
     add_component_buttons(r, registry, entity)
+}
+
+// One row for each child of parent, with its own children nested inside (hidden until
+// its arrow or a double click opens it). The zero value lists the entities without a parent.
+@(private="file")
+entity_tree :: proc(registry: ^Registry, parent: Entity) {
+    for generation, i in registry.generations {
+        entity := Entity{u32(i), generation}
+
+        entity_parent: Entity
+        if transform := get_component(&registry.transforms, entity); transform != nil do entity_parent = transform.parent
+        if entity_parent != parent do continue
+
+        buffer: [128]byte
+        label := entity_label(registry, entity, buffer[:])
+        if label == nil do continue // a deleted index, or an entity without components
+
+        nested := has_children(&registry.transforms, entity)
+        flags  := imgui.TreeNodeFlags{.OpenOnArrow, .OpenOnDoubleClick, .SpanAvailWidth, .DrawLinesFull}
+        if !nested                   do flags += {.Leaf} // no arrow
+        if selected_entity == entity do flags += {.Selected}
+
+        // ImGui remembers which rows are open by this id. The label wouldn't work, since it changes with the components
+        open := imgui.TreeNodeExPtrUnformatted(rawptr(uintptr(entity.index)), flags, label)
+
+        // A click on the arrow only opens or closes the row
+        if imgui.IsItemClicked() && !imgui.IsItemToggledOpen() do selected_entity = entity
+        if scroll_to_selected && selected_entity == entity do imgui.SetScrollHereY()
+
+        if open { // always true for a Leaf
+            if nested do entity_tree(registry, entity)
+            imgui.TreePop()
+        }
+    }
+}
+
+@(private="file")
+has_children :: proc(transforms: ^Sparse_Set(Transform), entity: Entity) -> bool {
+    for transform in transforms.components {
+        if transform.parent == entity do return true
+    }
+    return false
 }
 
 // A new entity with a copy of every component, in the same place as the original.
