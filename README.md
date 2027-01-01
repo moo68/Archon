@@ -21,9 +21,13 @@ Archon is a forward renderer written in Odin with SDL_GPU. It uses a sparse-set 
   <br>
   <em><strong>Version 0.4.2</strong> Now with a proper debug menu and working rasterized shadows</em>
 </p>
+<p align="center">
+  <img src="assets/archon_v0_7_1.png" alt="Archon v0.7.1" width="900">
+  <br>
+  <em><strong>Version 0.7.1</strong> The 'Sponza' scene with tonemapping/HDR, SSAO, normal mapping, cutout textures, and cascaded shadows</em>
+</p>
 
 ## Building
-
 `./run.sh` compiles the shaders and the code into `build/`, then runs Archon
 (`--build` to only build, `--release` for an optimized build). It needs
 [Odin](https://odin-lang.org), SDL3 and `glslc` (from shaderc or the Vulkan SDK).
