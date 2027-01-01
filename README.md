@@ -47,4 +47,6 @@ brew install odin sdl3 shaderc molten-vk
 **Sponza** isn't in the repo because of its license. To use the Sponza scene in
 `src/main.odin`, put the contents of
 [Khronos's Sponza glTF folder](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza/glTF)
-in `assets/models/sponza/`.
+in `assets/models/sponza/`. It also needs a sky: put the contents of
+[LearnOpenGL's skybox.zip](https://learnopengl.com/img/textures/skybox.zip), converted from `.jpg` to
+`.png`, in `assets/textures/skybox/`.

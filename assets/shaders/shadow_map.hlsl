@@ -1,6 +1,6 @@
-// Engine shader: depth only, for the shadow map. Note that fragment_main() is
-// empty on purpose; our shadow map doesn't require any kind of color output,
-// since we're just comparing depths.
+// Engine shader: depth only, for shadow maps and SSAO. Draws Opaque objects; Cutout ones
+// use shadow_map_cutout.hlsl. fragment_main() is empty on purpose: there's no color
+// output, and the GPU writes depth by itself.
 #include "common.hlsl"
 
 struct VertexInput {

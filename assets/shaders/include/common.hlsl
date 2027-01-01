@@ -14,7 +14,7 @@
 //
 // Fragment texture slot convention (space2; a texture and its sampler share a number).
 // The same in every shader, whether or not it reads them all:
-//   t0/s0:            the sun's shadow map (bound once per frame by render_frame)
+//   t0/s0:            the sun's shadow maps, one layer per cascade (bound once per frame by render_frame)
 //   t1/s1:            the shadow views' maps, one layer per view (also once per frame)
 //   t2/s2:            SSAO: how much ambient light reaches each pixel (also once per frame)
 //   t3/s3 to t6/s6:   the material's textures (unused ones are the white texture)
@@ -22,6 +22,7 @@
 //   t8:               shadow view matrices, a storage buffer (same)
 // SDL numbers storage buffers after all of a shader's textures, so every shader is
 // created with all 7 textures. Otherwise t7 and t8 would move from shader to shader.
+// The one exception is shadow_map_cutout.hlsl, which has the material's first texture in t0.
 //
 // Naming: "uniforms" are supplied by the renderer, "params" by a material.
 //

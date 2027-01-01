@@ -225,8 +225,8 @@ check_cutout_params :: proc(params_type: typeid) {
 
 // Loads one compiled stage (vertex or fragment). Not to be confused with Shader,
 // which is a pair of pipelines built from two stages.
-load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage, 
-    entrypoint: cstring, num_uniform_buffers: u32 = 0, 
+load_shader_stage :: proc(device: ^sdl.GPUDevice, path: cstring, stage: sdl.GPUShaderStage,
+    entrypoint: cstring, num_uniform_buffers: u32 = 0,
     num_samplers: u32 = 0, num_storage_buffers: u32 = 0) -> ^sdl.GPUShader {
 
     code_size: uint

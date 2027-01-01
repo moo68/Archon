@@ -33,7 +33,7 @@ Pipeline_Desc :: struct {
     depth_read_only:         bool, // tests depth, but doesn't write it (the sky)
     additive:                bool, // adds its color to what's in the target, instead of replacing it
     alpha_to_coverage:       bool, // the shader's alpha is how much of each pixel it covers: 0.5 fills half of its samples
-    depth_bias_slope: f32,
+    depth_bias_slope:        f32,  // pushes depth away, more on steeper surfaces (shadow maps); 0 = off
 }
 
 // The scene is drawn in this format: 16-bit floats, so colors can go far above 1 (HDR,
@@ -85,7 +85,7 @@ Renderer :: struct {
     // Built on the core
     default_sampler: ^sdl.GPUSampler,  // used for every texture
     white_texture:   Texture_Handle,   // 1x1 white, for materials without a texture (e.g. glTF base color only)
-    flat_normal_texture: Texture_Handle, // 1x1 normal map without any bumps, for materials without one
+    flat_normal_texture: Texture_Handle, // 1x1 normal map without bumps, for materials without one
     show_wireframe:  bool,             // global debug toggle (F1)
     vsync:           bool,             // read-only: change it with set_vsync
     bloom_strength:  f32,              // how much of the light spreads out as a glow, 0 to 1. 0 skips the work
@@ -104,7 +104,6 @@ Renderer :: struct {
     skybox:        Skybox,            // no texture (the default) = black
     shadow_maps:   Shadow_Maps,
     light_buffers: Light_Buffers,     // refilled every frame from Light_Data
-
 
     // Asset storage, indexed by handle. Nothing is ever removed.
     // These have their own (per-content) lifetime and move out into an Assets
@@ -341,8 +340,8 @@ render_frame :: proc(r: ^Renderer, cam: Camera, time: f32, lights: Light_Data,
             sdl.BindGPUGraphicsPipeline(render_pass, shader.wireframe_pipeline if r.show_wireframe else shader.fill_pipeline)
 
             bindings: [MAX_MATERIAL_TEXTURES]sdl.GPUTextureSamplerBinding
-            for texture, i in mat.textures {
-                bindings[i] = {texture = r.textures[texture], sampler = r.default_sampler}
+            for texture, slot in mat.textures {
+                bindings[slot] = {texture = r.textures[texture], sampler = r.default_sampler}
             }
             sdl.BindGPUFragmentSamplers(render_pass, NUM_FRAME_TEXTURES, &bindings[0], MAX_MATERIAL_TEXTURES)
 
